@@ -74,6 +74,9 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   shows each stock's SMA trend gap (`gap_pct`), not its 6-month momentum (`momentum_pct`), so MRK
   (−0.62%) appeared to out-rank TRV (+3.83%). Order was right, numbers were not; no trading effect.
   Spot-check every report number against the field it claims to show.
+- **2026-11-27 — the docs promised a schedule GitHub doesn't keep.** CLAUDE.md and the skill say the bot runs every 15
+  minutes; the run list shows GitHub fires the cron about once an hour (3 runs inside the 3.5-hour half-day session).
+  No trade was missed today, but a news sell or rebound can lag ~1 hour. Check claimed cadences against `gh run list`.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
