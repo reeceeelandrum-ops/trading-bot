@@ -77,6 +77,11 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
 - **2026-11-27 — the docs promised a schedule GitHub doesn't keep.** CLAUDE.md and the skill say the bot runs every 15
   minutes; the run list shows GitHub fires the cron about once an hour (3 runs inside the 3.5-hour half-day session).
   No trade was missed today, but a news sell or rebound can lag ~1 hour. Check claimed cadences against `gh run list`.
+- **2026-12-01 — I under-rated a known risk.** On 11-27 I wrote that GitHub's ~hourly cron meant "no trade missed, a news
+  sell can lag ~1 hour". From Nov 28 the cron fell to 2–4 runs a day and fired zero times inside the Nov 30 and Dec 1 sessions,
+  so the dated Dec 1 long-term switch (16 trades) did not happen. December stays a rebalance window, so it runs at the next
+  in-session run, but it could slip out of December. GitHub gives no timing guarantee and no alert for skipped runs: check
+  for in-session runs every day, and confirm any dated switch at the broker the same day.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
