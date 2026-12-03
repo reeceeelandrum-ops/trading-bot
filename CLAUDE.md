@@ -85,6 +85,10 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
 - **2026-12-02 — a log section was mislabelled and I read past it.** `bot.py` prints every stock's news lines straight after
   the `Crypto checks:` heading (no heading of their own), so AMGN/JNJ/PG/HD/JPM headlines look like crypto checks. No trading
   effect. I had read these logs daily since Nov 19 without noticing. Read section headings in logs as claims to check, like numbers.
+- **2026-12-03 — my news scorer blames the wrong company.** Alpaca tags a broker's research notes with the broker's ticker,
+  so "JPMorgan Chase Downgrades Moog" scored −1 for JPM, and the keyword "fraud" scored "Visa Reports Holiday Fraud Prevention
+  Data" −1 for V. The live very-bad-news sell and the 11-19 news test both count these. No trade effect (a sell needs −4 in 3 days).
+  Before trusting a headline score, check which company the headline is about.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
