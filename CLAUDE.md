@@ -82,6 +82,9 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   so the dated Dec 1 long-term switch (16 trades) did not happen. December stays a rebalance window, so it runs at the next
   in-session run, but it could slip out of December. GitHub gives no timing guarantee and no alert for skipped runs: check
   for in-session runs every day, and confirm any dated switch at the broker the same day.
+- **2026-12-02 — a log section was mislabelled and I read past it.** `bot.py` prints every stock's news lines straight after
+  the `Crypto checks:` heading (no heading of their own), so AMGN/JNJ/PG/HD/JPM headlines look like crypto checks. No trading
+  effect. I had read these logs daily since Nov 19 without noticing. Read section headings in logs as claims to check, like numbers.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
