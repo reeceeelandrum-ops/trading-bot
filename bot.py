@@ -426,6 +426,8 @@ def main():
         for side, sym, amt, why in plan_crypto(ctable, held, cprices, cash, cfg, lambda s: news.score(s)[0], news_sold):
             trades.append((side, sym, amt, why, True))
 
+    if any(lines for _, lines in news.cache.values()):
+        print("\nNews behind the scores (stocks and crypto):")
     for sym, (score, lines) in news.cache.items():
         if lines:
             print(f"  {sym} news {score:+d}:")

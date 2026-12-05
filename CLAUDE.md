@@ -1,7 +1,8 @@
 # CLAUDE.md — trading bot rulebook
 
 Read this before changing anything. This repo runs a rule-based bot on an **Alpaca paper account**
-every 15 minutes via GitHub Actions. It is public: never commit keys, account numbers, balances or
+via GitHub Actions (cron every 15 minutes plus 4 fixed weekday
+market-hour runs; GitHub actually fires it only ~1–4 times a day, so check `gh run list` for in-session runs). It is public: never commit keys, account numbers, balances or
 personal paths.
 
 ## What the bot does (source of truth: `config.json` + `bot.py`)
@@ -77,6 +78,9 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
 - **2026-11-27 — the docs promised a schedule GitHub doesn't keep.** CLAUDE.md and the skill say the bot runs every 15
   minutes; the run list shows GitHub fires the cron about once an hour (3 runs inside the 3.5-hour half-day session).
   No trade was missed today, but a news sell or rebound can lag ~1 hour. Check claimed cadences against `gh run list`.
+- **2026-11-28 — a backtest ran on a smaller universe without saying so.** yfinance returned no data for UNH, so the
+  sector-cap test's 2019+ rows ran on 28 stocks (live rule +13.3%/yr instead of +14.3%). Caught from the download warning, re-run.
+  `backtest.download` now stops when any symbol is missing (test in `tests/test_rules.py`). Read every warning in backtest output.
 - **2026-12-01 — I under-rated a known risk.** On 11-27 I wrote that GitHub's ~hourly cron meant "no trade missed, a news
   sell can lag ~1 hour". From Nov 28 the cron fell to 2–4 runs a day and fired zero times inside the Nov 30 and Dec 1 sessions,
   so the dated Dec 1 long-term switch (16 trades) did not happen. December stays a rebalance window, so it runs at the next
@@ -89,10 +93,14 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   so "JPMorgan Chase Downgrades Moog" scored −1 for JPM, and the keyword "fraud" scored "Visa Reports Holiday Fraud Prevention
   Data" −1 for V. The live very-bad-news sell and the 11-19 news test both count these. No trade effect (a sell needs −4 in 3 days).
   Before trusting a headline score, check which company the headline is about.
+  Fixed 2026-12-05: `is_broker_note` drops JPM/GS notes about other companies, and only fraud accusations score
+  (tests in `NewsAttribution`). Over 14 days this changed 4 scores (AXP, GS, JPM, V), all false negatives/positives.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
 ## Safety
+- GitHub disables scheduled workflows on a public repo after 60 days with no commits. In long-term mode
+  commits can stop: keep at least one commit a month (e.g. the experiment log) or the bot silently stops.
 - `TradingClient(..., paper=True)` only. Never switch to a live account.
 - Third-party skills or scripts that touch keys must be read in full before use.
 - Commit with the GitHub no-reply identity configured in this repo.

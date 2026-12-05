@@ -29,9 +29,18 @@ CASH = 100_000.0
 SLIP = 0.0005
 
 
+def missing_symbols(closes: pd.DataFrame, symbols) -> list:
+    """Symbols with no price data at all (yfinance sometimes drops one, e.g. UNH on 2026-11-28)."""
+    return [s for s in symbols if s not in closes.columns or closes[s].isna().all()]
+
+
 def download(symbols):
     d = yf.download(symbols, start=START, auto_adjust=True, progress=False)
-    return d["Open"].ffill(), d["Close"].ffill()
+    opens, closes = d["Open"].ffill(), d["Close"].ffill()
+    missing = missing_symbols(closes, symbols)
+    if missing:  # never let a backtest run silently on a smaller universe
+        raise SystemExit(f"download failed for {missing}; re-run")
+    return opens, closes
 
 
 def stats(name, equity: pd.Series, trades: int | None, invested: float | None):

@@ -202,5 +202,31 @@ class News(unittest.TestCase):
         self.assertEqual(headline_score("Company defines new strategy"), 0)  # 'fine' inside 'defines' is not a match
 
 
+class NewsAttribution(unittest.TestCase):
+    """2026-12-03: broker research notes and fraud-prevention news were scored against the wrong company."""
+
+    def test_broker_note_about_another_company_is_skipped(self):
+        from signals import is_broker_note
+        self.assertTrue(is_broker_note("JPM", "JPMorgan Chase Downgrades Moog to Neutral"))
+        self.assertTrue(is_broker_note("GS", "Goldman Sachs Maintains Buy on Walmart, Raises Price Target to $140"))
+        self.assertFalse(is_broker_note("JPM", "Moody's Downgrades JPMorgan Chase Outlook"))  # about JPM itself
+        self.assertFalse(is_broker_note("JPM", "JPMorgan Chase Faces Fraud Charges"))  # not an analyst note
+        self.assertFalse(is_broker_note("WMT", "Goldman Sachs Maintains Buy on Walmart"))  # the rated company keeps it
+
+    def test_fraud_needs_an_accusation(self):
+        self.assertEqual(headline_score("Visa Reports Holiday Fraud Prevention Data"), 0)
+        self.assertEqual(headline_score("Company faces securities fraud lawsuit"), -1)
+
+
+class BacktestDataTest(unittest.TestCase):
+    """2026-11-28: yfinance dropped UNH and a backtest ran on 28 stocks without saying so."""
+
+    def test_missing_symbol_is_caught(self):
+        from backtest import missing_symbols
+        closes = pd.DataFrame({"AAPL": [1.0, 2.0], "UNH": [float("nan")] * 2})
+        self.assertEqual(missing_symbols(closes, ["AAPL", "UNH", "SPY"]), ["UNH", "SPY"])
+        self.assertEqual(missing_symbols(closes, ["AAPL"]), [])
+
+
 if __name__ == "__main__":
     unittest.main()

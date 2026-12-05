@@ -59,7 +59,8 @@ def company_check(symbol: str, require_profitable: bool, min_revenue_growth_pct:
 
 NEGATIVE = [
     "downgrade", "downgraded", "downgrades", "lawsuit", "sues", "sued", "investigation", "probe",
-    "subpoena", "fraud", "recall", "recalls", "bankruptcy", "layoffs", "lays off", "job cuts",
+    # "fraud" alone also matches fraud-prevention news (Visa, 2026-12-03); only accusations count
+    "subpoena", "fraud charges", "accused of fraud", "fraud probe", "securities fraud", "recall", "recalls", "bankruptcy", "layoffs", "lays off", "job cuts",
     "misses", "missed estimates", "cuts guidance", "lowers guidance", "lowered guidance",
     "cuts outlook", "lowers outlook", "warns", "profit warning", "plunge", "plunges", "tumbles",
     "slumps", "sinks", "halted", "resigns", "data breach", "antitrust", "fined", "penalty",
@@ -74,6 +75,22 @@ POSITIVE = [
 _NEG = [re.compile(rf"\b{re.escape(w)}\b") for w in NEGATIVE]
 _POS = [re.compile(rf"\b{re.escape(w)}\b") for w in POSITIVE]
 _TARGET = re.compile(r"price target.*?to \$?([\d,.]+)\s+from \$?([\d,.]+)", re.I)
+
+
+# Alpaca tags a broker's research notes with the broker's ticker ("JPMorgan Chase Downgrades Moog"),
+# so a note the broker wrote about another company must not count as news about the broker.
+BROKER_NAMES = {"JPM": ["jpmorgan", "jp morgan", "j.p. morgan"], "GS": ["goldman sachs", "goldman"]}
+_ANALYST_ACTION = re.compile(
+    r"^(?P<who>.+?)\s+(upgrades|downgrades|maintains|initiates|reiterates|resumes|raises|lowers|cuts|boosts)\b", re.I)
+
+
+def is_broker_note(symbol: str, headline: str) -> bool:
+    """True when the headline is `symbol`'s own analysts rating some other company."""
+    m = _ANALYST_ACTION.match(headline)
+    if not m or symbol not in BROKER_NAMES:
+        return False
+    who, rest = m.group("who").lower(), headline[m.end():].lower()
+    return any(n in who for n in BROKER_NAMES[symbol]) and not any(n in rest for n in BROKER_NAMES[symbol])
 
 
 def headline_score(headline: str) -> int:
@@ -110,7 +127,7 @@ class NewsScorer:
             except Exception:
                 return None, []
             # Only count stories mainly about this company, not roundups naming many tickers.
-            items = [n for n in items if len(n.symbols) <= 3]
+            items = [n for n in items if len(n.symbols) <= 3 and not is_broker_note(symbol, n.headline)]
             scored = [(headline_score(n.headline), n.headline) for n in items]
             total = sum(s for s, _ in scored)
             self.cache[symbol] = (total, [f"{s:+d} {h}" for s, h in scored if s])
