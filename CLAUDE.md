@@ -19,7 +19,8 @@ personal paths.
   other position the user bought). Chosen by the user from `backtest_longterm.py` (2026-11-20).
 - **Crypto:** `crypto.symbols` on a daily SMA `short_window`/`long_window` trend with `buffer_pct`.
 - **Every run:** very-bad-news sell (`news_sell_score`, a rare safety valve with no proven edge), rebound buy-back (`reentry_*`), cash never below
-  `min_cash`, never touch positions outside the bot's lists or on the `hands_off` list (the user's
+  `min_cash` (0 since 2026-12-05 at the user's request: buys may use all cash, never margin; the backtests
+  were always fully invested, so live now matches them), never touch positions outside the bot's lists or on the `hands_off` list (the user's
   own holdings, e.g. NVDA and MU; sizing still uses the whole account), at most one buy and one sell per
   symbol per day.
 

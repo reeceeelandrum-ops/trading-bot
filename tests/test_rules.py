@@ -227,6 +227,21 @@ class BacktestDataTest(unittest.TestCase):
         self.assertEqual(missing_symbols(closes, ["AAPL", "UNH", "SPY"]), ["UNH", "SPY"])
         self.assertEqual(missing_symbols(closes, ["AAPL"]), [])
 
+class NoCashFloor(unittest.TestCase):
+    """2026-12-05: the user removed the $20k floor (min_cash 0). Buys may use all cash, never more."""
+
+    def test_buys_never_spend_more_than_cash(self):
+        c = cfg(min_cash=0, stock_dollars="auto", max_positions=3, crypto={"dollars": 0, "symbols": []})
+        t = plan(["A", "B", "C"], {"A", "B", "C"}, {}, {"A": 100.0, "B": 100.0, "C": 100.0},
+                 15_000.0, c, OK, NEWS0, {}, equity=30_000.0)
+        spent = sum(q * 100.0 for side, _, q, _ in t if side == "buy")
+        self.assertLessEqual(spent, 15_000.0)
+        self.assertEqual(spent, 15_000.0)  # with no floor, all of it gets used
+
+    def test_sizing_uses_all_managed_money(self):
+        c = cfg(min_cash=0, stock_dollars="auto", max_positions=15)
+        self.assertAlmostEqual(stock_dollars(c, 87_000.0), (87_000.0 - 2_000.0) / 15)
+
 
 if __name__ == "__main__":
     unittest.main()

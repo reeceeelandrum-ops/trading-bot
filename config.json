@@ -7,7 +7,7 @@
   "hands_off": ["NVDA", "MU"],
   "max_positions": 10,
   "stock_dollars": "auto",
-  "min_cash": 20000,
+  "min_cash": 0,
   "momentum_lookback_days": 126,
 
   "crypto": {
