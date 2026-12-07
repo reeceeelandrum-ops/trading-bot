@@ -96,6 +96,13 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   Before trusting a headline score, check which company the headline is about.
   Fixed 2026-12-05: `is_broker_note` drops JPM/GS notes about other companies, and only fraud accusations score
   (tests in `NewsAttribution`). Over 14 days this changed 4 scores (AXP, GS, JPM, V), all false negatives/positives.
+- **2026-12-07 — my backup trigger has the same weak spot as the thing it backs up.** The Mac timer added Dec 5 (`com.tradingbot.kick`, weekdays
+  7:20 and 11:50 PT, starts a live run) worked at 7:21, but at 11:50 the lid was closed, the Mac was only half-awake and GitHub was
+  unreachable, so nothing ran and nothing alerted. GitHub's own cron fired once in the session, so there were no runs after 11:22 ET.
+  Today's pre-market briefing died the same way. A laptop timer is a bonus, not a guarantee: check `kick.log` and `gh run list` daily.
+- **2026-12-07 — my daily return numbers came from the wrong prices.** Replaying every fill against official closes gives +0.68% for Nov 27
+  (I logged +1.08%) and −0.69% for Dec 1 (I logged −0.49%). Also, Alpaca's `unrealized_intraday_pl` counts shares bought today as if held
+  since yesterday's close, so it is wrong on any day with buys. Compute daily P/L from fills and official closes, not broker fields.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
