@@ -103,6 +103,10 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
 - **2026-12-07 — my daily return numbers came from the wrong prices.** Replaying every fill against official closes gives +0.68% for Nov 27
   (I logged +1.08%) and −0.69% for Dec 1 (I logged −0.49%). Also, Alpaca's `unrealized_intraday_pl` counts shares bought today as if held
   since yesterday's close, so it is wrong on any day with buys. Compute daily P/L from fills and official closes, not broker fields.
+- **2026-12-08 — the backup trigger tries once and gives up.** The 11:50 PT Mac trigger failed for the second day running: the lid had closed at
+  11:22, the job fired at 11:53 during a 2-second background wake, GitHub was unreachable, and `kick.sh` has no retry and no alert. The 7:20 PT
+  trigger got through, but also during a 2-second wake, so that success was partly luck. No runs after 12:01 ET; no trade missed. A trigger
+  needs retries and an alert on failure; one success doesn't show it is reliable. Fix proposed to the user, not applied.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
