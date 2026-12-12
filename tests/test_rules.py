@@ -304,5 +304,57 @@ class NetworkRetry(unittest.TestCase):
                 retry(lambda: (_ for _ in ()).throw(requests.exceptions.ConnectionError()), wait=0)
 
 
+class RiskCheck(unittest.TestCase):
+    """2026-12-12: an independent pre-trade check with veto power (TradingAgents-style risk desk)."""
+
+    def setUp(self):
+        from bot import risk_check
+        self.rc = risk_check
+        self.cfg = cfg(universe=["A", "B", "C"], hands_off=["NVDA"])
+        self.px = {"A": 100.0, "B": 50.0, "C": 10.0, "BTC/USD": 50_000.0}
+        self.ref = {"A": 100.0, "B": 50.0, "C": 10.0}
+
+    def check(self, trades, held=None, cash=10_000.0, window=True, px=None):
+        return self.rc(trades, held or {}, px or self.px, self.ref, cash, 100_000.0, self.cfg, window)
+
+    def test_normal_plan_passes(self):
+        t = [("buy", "A", 50, "top-momentum target", False), ("sell", "B", 10, "no longer a top-momentum stock", False)]
+        ok, bad = self.check(t, held={"B": 10})
+        self.assertEqual((len(ok), bad), (2, []))
+
+    def test_vetoes(self):
+        cases = [
+            (("buy", "NVDA", 1, "x", False), {}, "not on the bot"),          # hands_off / not in universe
+            (("sell", "B", 20, "x", False), {"B": 10}, "go short"),           # more than held
+            (("buy", "A", 300, "x", False), {}, "over 20%"),                  # $30k order on $100k
+        ]
+        for trade, held, words in cases:
+            ok, bad = self.check([trade], held=held, cash=1e9)
+            self.assertEqual(ok, []); self.assertIn(words, bad[0][1])
+
+    def test_holds_outside_rebalance_window(self):
+        t = [("buy", "A", 10, "top-up from 5 shares; top-momentum target", False),
+             ("sell", "B", 10, "bad news, score -5", False),
+             ("buy", "C", 10, "rebound: 11.00 is +5% above news-sale price", False)]
+        ok, bad = self.check(t, held={"B": 10}, window=False)
+        self.assertEqual([x[1] for x in ok], ["B", "C"]); self.assertEqual(bad[0][0][1], "A")
+
+    def test_bad_price_data_is_vetoed(self):
+        ok, bad = self.check([("buy", "A", 10, "x", False)], px={**self.px, "A": 140.0})
+        self.assertIn("bad data", bad[0][1])
+
+    def test_never_uses_margin(self):
+        t = [("buy", "A", 60, "x", False), ("buy", "B", 100, "x", False)]   # $6k + $5k vs $10k cash
+        ok, bad = self.check(t, cash=10_000.0)
+        self.assertEqual([x[1] for x in ok], ["A"]); self.assertIn("margin", bad[0][1])
+        ok, bad = self.check(t + [("sell", "C", 100, "x", False)], held={"C": 100}, cash=10_000.0)
+        self.assertEqual(bad, [])                                              # a $1k sale funds the gap
+
+    def test_kill_switch_on_too_many_orders(self):
+        t = [("buy", "C", 1, "x", False)] * 41 + [("buy", "BTC/USD", 500.0, "uptrend", True)]
+        ok, bad = self.check(t, cash=1e6)
+        self.assertEqual([x[1] for x in ok], ["BTC/USD"]); self.assertEqual(len(bad), 41)
+
+
 if __name__ == "__main__":
     unittest.main()

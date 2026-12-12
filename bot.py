@@ -290,6 +290,66 @@ def plan_crypto(table: pd.DataFrame, held: dict[str, float], prices: dict[str, f
     return trades
 
 
+# ---------- independent risk check ----------
+
+RISK_DEFAULTS = {"max_order_pct": 20, "max_stock_orders": 40, "max_price_gap_pct": 25}
+
+
+def risk_check(trades: list[tuple], held: dict[str, float], prices: dict[str, float], ref_close: dict[str, float],
+               cash: float, equity: float, cfg: dict, rebalance_window: bool) -> tuple[list[tuple], list[tuple]]:
+    """A second, separate look at the plan before any order goes out, with power to veto.
+
+    It re-checks the plan against hard limits instead of trusting the planner, so a bug or bad
+    price data can't turn into a large or unintended order (idea from multi-agent trading designs:
+    an independent risk desk with veto power). Returns (approved, vetoed) where vetoed items are
+    (trade, reason). `trades` items are (side, symbol, amount, reason, is_crypto)."""
+    r = {**RISK_DEFAULTS, **cfg.get("risk", {})}
+    stocks_ok = set(cfg["universe"]) - set(cfg.get("hands_off", []))
+    coins_ok = {norm(s) for s in cfg["crypto"]["symbols"]}
+    approved, vetoed = [], []
+    stock_orders = [t for t in trades if not t[4]]
+    if len(stock_orders) > r["max_stock_orders"]:  # kill switch: something is badly wrong
+        why = f"{len(stock_orders)} stock orders in one run (limit {r['max_stock_orders']}): ALL stock orders stopped"
+        vetoed += [(t, why) for t in stock_orders]
+        trades = [t for t in trades if t[4]]
+    for t in trades:
+        side, sym, amt, why, is_c = t
+        s = norm(sym)
+        price = prices.get(sym) or prices.get(s)
+        value = amt if (is_c and side == "buy") else amt * (price or 0.0)
+        reason = None
+        if s not in (coins_ok if is_c else stocks_ok):
+            reason = "not on the bot's own lists (or on hands_off)"
+        elif amt <= 0:
+            reason = "zero or negative amount"
+        elif side == "sell" and amt > held.get(s, 0.0) + 1e-9:
+            reason = f"sell of {amt:g} is more than the {held.get(s, 0.0):g} held (would go short)"
+        elif not price:
+            reason = "no current price to value the order"
+        elif value > equity * r["max_order_pct"] / 100:
+            reason = f"${value:,.0f} is over {r['max_order_pct']}% of the ${equity:,.0f} the bot manages"
+        elif (not is_c and not rebalance_window
+              and not (why.startswith("bad news") or why.startswith("rebound"))):
+            reason = "outside a rebalance window only news sells and rebound buy-backs are allowed"
+        elif not is_c and ref_close.get(s) and abs(price / ref_close[s] - 1) * 100 > r["max_price_gap_pct"]:
+            reason = f"price {price:,.2f} is {price/ref_close[s]*100-100:+.0f}% from the last close {ref_close[s]:,.2f}: bad data?"
+        (vetoed.append((t, reason)) if reason else approved.append(t))
+    # Never spend more than the cash on hand plus what today's approved sells bring in (no margin).
+    room = cash + sum(t[2] * (prices.get(t[1]) or prices.get(norm(t[1])) or 0.0)
+                      for t in approved if t[0] == "sell")
+    final = []
+    for t in sorted(approved, key=lambda t: t[0] != "sell"):
+        if t[0] == "buy":
+            price = prices.get(t[1]) or prices.get(norm(t[1])) or 0.0
+            cost = t[2] if t[4] else t[2] * price
+            if cost > room + 0.01:
+                vetoed.append((t, f"buy of ${cost:,.0f} would need margin (only ${max(room, 0):,.0f} cash left)"))
+                continue
+            room -= cost
+        final.append(t)
+    return final, vetoed
+
+
 # ---------- account ----------
 
 def get_trading_client():
@@ -386,6 +446,7 @@ def main():
 
     news = NewsScorer(cfg["news_lookback_days"])
     trades = []  # (side, symbol, amount, reason, is_crypto)
+    start_cash, window, all_prices, ref_close = cash, True, {}, {}  # for the independent risk check
 
     # ----- stocks -----
     if market_open:
@@ -415,6 +476,8 @@ def main():
             print(f"  {i:2d}. {sym:6s} {r:+7.2f}%  {tag}{'  held' if held.get(sym, 0) > 0 else ''}")
         need = [s for s in set(targets) | {s for s in held if s in cfg['universe']}]
         prices = latest_prices(need, [])
+        all_prices.update(prices)
+        ref_close.update({s: float(closes[s].dropna().iloc[-1]) for s in need if s in closes and closes[s].notna().any()})
 
         def buy_check(sym):
             ok, e_note = earnings_check(sym, cfg["earnings_blackout_days"])
@@ -436,6 +499,7 @@ def main():
         for sym, r in ctable.iterrows():
             print(f"  {sym:8s} close {r.close:12,.2f}  gap {r.gap_pct:+6.2f}%{'  held' if held.get(norm(sym), 0) > 0 else ''}")
         cprices = latest_prices([], cryptos)
+        all_prices.update(cprices)
         print("\nCrypto checks:")
         for side, sym, amt, why in plan_crypto(ctable, held, cprices, cash, cfg, lambda s: news.score(s)[0], news_sold):
             trades.append((side, sym, amt, why, True))
@@ -455,6 +519,10 @@ def main():
     for side, sym, amt, why, is_c in trades:
         amount = f"${amt:,.0f} of" if (is_c and side == "buy") else f"{amt:g}"
         print(f"  {side.upper():4s} {amount} {sym} ({why})")
+    trades, vetoed = risk_check(trades, held, all_prices, ref_close, start_cash, equity, cfg, window)
+    print(f"\nRisk check: {len(trades)} approved, {len(vetoed)} vetoed")
+    for (side, sym, amt, _, _), why in vetoed:
+        print(f"  VETO {side} {amt:g} {sym}: {why}")
     if args.dry_run:
         print("Dry run (assumes nothing held): no orders placed.")
         return
@@ -470,6 +538,8 @@ def main():
             print(f"  Submitted {side} {sym}: status={getattr(o.status, 'value', o.status)}")
         except Exception as e:  # one failed order shouldn't stop the rest
             print(f"  FAILED {side} {sym}: {e}")
+    if vetoed:  # a veto means the planner and the risk check disagree: fail the run so GitHub emails
+        sys.exit(f"Risk check vetoed {len(vetoed)} order(s); see 'Risk check' above. Approved orders were placed.")
 
 
 if __name__ == "__main__":
