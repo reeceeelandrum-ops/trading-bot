@@ -23,6 +23,7 @@ NY = ZoneInfo("America/New_York")
 EVERY = timedelta(minutes=30)          # time between bot runs while the market is open
 BUDGET = timedelta(hours=5, minutes=20)  # leave margin under GitHub's 6-hour job limit
 HANDOFF = timedelta(minutes=10)        # hand off this long before the budget ends
+MAX_CLOCK_FAILURES = 12                # 12 tries 5 min apart: give up after an hour of no Alpaca
 
 
 def decide(now: datetime, is_open: bool, next_open: datetime, next_close: datetime,
@@ -80,12 +81,17 @@ def dispatch(workflow: str, *fields: str) -> bool:
 def main():
     start = datetime.now(timezone.utc)
     deadline = start + BUDGET
-    last_run = None
+    last_run, failures = None, 0
     while True:
         now = datetime.now(timezone.utc)
         try:
             is_open, next_open, next_close = clock()
-        except Exception as e:  # a bad minute at Alpaca shouldn't end the session
+            failures = 0
+        except Exception as e:  # a bad minute at Alpaca shouldn't end the session...
+            failures += 1
+            if failures > MAX_CLOCK_FAILURES:  # ...but an outage (2026-12-12 maintenance) shouldn't hold a runner
+                print(f"{now:%H:%M} UTC  Alpaca unreachable for an hour; stopping (a later scheduled start takes over)")
+                sys.exit(1)
             print(f"{now:%H:%M} UTC  could not read the market clock ({type(e).__name__}); trying again in 5 min")
             time.sleep(300)
             continue
