@@ -302,6 +302,20 @@ def get_trading_client():
     return TradingClient(key, secret, paper=True)  # paper=True: never touches real money
 
 
+def retry(fn, *args, tries: int = 3, wait: float = 20.0):
+    """Retry a READ from Alpaca on network errors (2026-12-12: one connect timeout failed a whole run).
+    Never wrap order submission in this: a retried order could be placed twice."""
+    import requests
+    for attempt in range(1, tries + 1):
+        try:
+            return fn(*args)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+            if attempt == tries:
+                raise
+            print(f"  network error ({type(e).__name__}), retrying in {wait:.0f}s ({attempt}/{tries - 1})")
+            time.sleep(wait)
+
+
 def held_positions(client) -> dict[str, float]:
     return {norm(p.symbol): float(p.qty) for p in client.get_all_positions()}
 
@@ -342,12 +356,12 @@ def main():
     news_sold, done_today = {}, set()
     if not args.dry_run:
         client = get_trading_client()
-        account, clock = client.get_account(), client.get_clock()
+        account, clock = retry(client.get_account), retry(client.get_clock)
         cash, market_open, equity = float(account.cash), clock.is_open, float(account.equity)
         print("Connected to paper account." if PUBLIC_LOG else
               f"Connected to paper account {account.account_number} (cash ${cash:,.2f}).")
         print(f"Stock market open: {market_open}")
-        positions = client.get_all_positions()
+        positions = retry(client.get_all_positions)
         held = {norm(p.symbol): float(p.qty) for p in positions if norm(p.symbol) not in cfg["hands_off"]}
         # Monthly mode sizes from the whole account: subtracting hands-off holdings mid-month made a
         # manual purchase shrink every target and trigger trims (2026-11-19 lesson). Long-term mode
@@ -359,7 +373,7 @@ def main():
             managed = set(cfg["universe"]) | {norm(s) for s in cfg["crypto"]["symbols"]}
             equity -= sum(float(p.market_value) for p in positions if norm(p.symbol) not in managed)
         midnight = now.astimezone(NY).replace(hour=0, minute=0, second=0, microsecond=0)
-        for o in recent_orders(client, now - timedelta(days=cfg["reentry_days"] + 3)):
+        for o in retry(recent_orders, client, now - timedelta(days=cfg["reentry_days"] + 3)):
             st = getattr(o.status, "value", o.status)
             if st in ("canceled", "rejected", "expired"):
                 continue

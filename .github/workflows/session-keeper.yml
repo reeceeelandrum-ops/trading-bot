@@ -1,0 +1,44 @@
+name: Session keeper
+
+# Starts the trading bot every 30 minutes while the market is open (see session_keeper.py).
+# GitHub's cron often skips market-hour runs, but dispatched runs start at once, so one of
+# these early starts per weekday is enough. Later starts wait their turn and stop if the
+# session is already covered or over.
+on:
+  schedule:
+    - cron: "11 11 * * 1-5"
+    - cron: "37 12 * * 1-5"
+    - cron: "13 14 * * 1-5"
+    - cron: "43 15 * * 1-5"
+    - cron: "19 17 * * 1-5"
+  workflow_dispatch:
+
+concurrency:
+  group: session-keeper  # one keeper at a time; a new start waits for the running one
+  cancel-in-progress: false
+
+permissions:
+  actions: write   # to start trading-bot.yml and hand off to a fresh keeper
+  contents: read
+
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Keep the bot running through the session
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUNBUFFERED: "1"
+        run: python session_keeper.py

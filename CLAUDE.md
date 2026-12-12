@@ -2,7 +2,10 @@
 
 Read this before changing anything. This repo runs a rule-based bot on an **Alpaca paper account**
 via GitHub Actions (cron every 15 minutes plus 4 fixed weekday
-market-hour runs; GitHub actually fires it only ~1–4 times a day, so check `gh run list` for in-session runs). It is public: never commit keys, account numbers, balances or
+market-hour runs; GitHub actually fires it only ~1–4 times a day, so check `gh run list` for in-session runs).
+**Since 2026-12-12 the main driver is `session_keeper.py`** (`.github/workflows/session-keeper.yml`): one morning cron start
+waits for the open, dispatches the bot every 30 min until the close (dispatched runs start at once, unlike cron), and hands
+off to a fresh keeper before GitHub's 6-hour job limit. Alpaca reads in `bot.py` retry network errors (`retry`; never orders). It is public: never commit keys, account numbers, balances or
 personal paths.
 
 ## What the bot does (source of truth: `config.json` + `bot.py`)
@@ -106,7 +109,8 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
 - **2026-12-08 — the backup trigger tries once and gives up.** The 11:50 PT Mac trigger failed for the second day running: the lid had closed at
   11:22, the job fired at 11:53 during a 2-second background wake, GitHub was unreachable, and `kick.sh` has no retry and no alert. The 7:20 PT
   trigger got through, but also during a 2-second wake, so that success was partly luck. No runs after 12:01 ET; no trade missed. A trigger
-  needs retries and an alert on failure; one success doesn't show it is reliable. Fix proposed to the user, not applied.
+  needs retries and an alert on failure; one success doesn't show it is reliable. Fixed 2026-12-12: `kick.sh` tries 6 times
+  5 min apart and shows a Mac notification if all fail; the session keeper is now the main driver, the Mac a bonus.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 

@@ -242,6 +242,67 @@ class NoCashFloor(unittest.TestCase):
         c = cfg(min_cash=0, stock_dollars="auto", max_positions=15)
         self.assertAlmostEqual(stock_dollars(c, 87_000.0), (87_000.0 - 2_000.0) / 15)
 
+class SessionKeeper(unittest.TestCase):
+    """2026-12-12: GitHub's cron skipped whole sessions; session_keeper.py dispatches the bot all session."""
+
+    def simulate(self, start, open_, close, day_next_open):
+        """Replay decide() over one day with a fake clock. Returns (bot run times, handoffs)."""
+        from datetime import timedelta
+        from session_keeper import BUDGET, decide
+        now, deadline, last, runs, handoffs = start, start + BUDGET, None, [], 0
+        for _ in range(500):
+            is_open = open_ <= now < close
+            nxt = open_ if now < open_ else day_next_open
+            action, secs = decide(now, is_open, nxt, close, last, deadline)
+            if action == "stop":
+                return runs, handoffs
+            if action == "run":
+                runs.append(now); last = now; now += timedelta(seconds=20)
+            elif action == "handoff":
+                handoffs += 1; now += timedelta(minutes=2); deadline = now + BUDGET
+            else:
+                now += timedelta(seconds=secs)
+        self.fail("keeper never stopped")
+
+    def test_full_day(self):
+        from datetime import datetime, timedelta, timezone
+        u = lambda h, m: datetime(2026, 12, 14, h, m, tzinfo=timezone.utc)  # a Monday
+        runs, handoffs = self.simulate(u(11, 11), u(14, 30), u(21, 0), u(14, 30) + timedelta(days=1))
+        self.assertTrue(u(14, 30) <= runs[0] <= u(14, 35))                 # first run just after the open
+        self.assertTrue(all(u(14, 30) <= r < u(21, 0) for r in runs))      # only while open
+        gaps = [(b - a).total_seconds() / 60 for a, b in zip(runs, runs[1:])]
+        self.assertLessEqual(max(gaps), 31)                                 # never a long hole
+        self.assertGreaterEqual(runs[-1], u(20, 50))                        # a last run near the close
+        self.assertGreaterEqual(len(runs), 13)
+        self.assertEqual(handoffs, 1)                                       # outlives the 6-hour job limit
+
+    def test_half_day_and_weekend(self):
+        from datetime import datetime, timedelta, timezone
+        u = lambda d, h, m: datetime(2026, 11, d, h, m, tzinfo=timezone.utc)
+        runs, _ = self.simulate(u(27, 12, 0), u(27, 14, 30), u(27, 18, 0), u(30, 14, 30))  # day after Thanksgiving
+        self.assertTrue(runs and runs[-1] < u(27, 18, 0) and runs[-1] >= u(27, 17, 50))
+        sat = u(28, 12, 0)  # Saturday: next open is Monday, so stop at once
+        runs, handoffs = self.simulate(sat, u(30, 14, 30), u(30, 21, 0), u(30, 14, 30))
+        self.assertEqual((runs, handoffs), ([], 0))
+
+
+class NetworkRetry(unittest.TestCase):
+    """2026-12-12: one connect timeout to Alpaca failed a whole run."""
+
+    def test_reads_are_retried_then_give_up(self):
+        import requests
+        from bot import retry
+        calls = []
+        def flaky():
+            calls.append(1)
+            if len(calls) < 3:
+                raise requests.exceptions.ConnectTimeout("timeout")
+            return "ok"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(retry(flaky, wait=0), "ok")
+            with self.assertRaises(requests.exceptions.ConnectionError):
+                retry(lambda: (_ for _ in ()).throw(requests.exceptions.ConnectionError()), wait=0)
+
 
 if __name__ == "__main__":
     unittest.main()
