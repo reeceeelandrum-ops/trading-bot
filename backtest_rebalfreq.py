@@ -22,9 +22,10 @@ import backtest as bt
 from bot import load_config
 
 
-def run(opens, closes, slots, every_months=None, every_days=None, anchor_month=12, lookback=126):
+def run(opens, closes, slots, every_months=None, every_days=None, anchor_month=12, lookback=126, log=None):
     """every_months: rebalance on the first trading day of months where (month - anchor) % N == 0.
-    every_days: rebalance every N trading days instead. Always buys on the first day."""
+    every_days: rebalance every N trading days instead. Always buys on the first day.
+    log: optional list that receives each rebalance day."""
     mom = (closes / closes.shift(lookback) - 1).shift(1)  # return to the last completed close
     cash, held, trades, rebals = bt.CASH, {}, 0, 0
     curve, last_m = [], None
@@ -37,6 +38,8 @@ def run(opens, closes, slots, every_months=None, every_days=None, anchor_month=1
             last_m = day.month
         if due:
             rebals += 1
+            if log is not None:
+                log.append(day)
             o = opens.loc[day]
             chosen = [s for s in mom.loc[day].dropna().sort_values(ascending=False).index
                       if not np.isnan(o[s])][:slots]
