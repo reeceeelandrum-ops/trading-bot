@@ -111,6 +111,10 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   trigger got through, but also during a 2-second wake, so that success was partly luck. No runs after 12:01 ET; no trade missed. A trigger
   needs retries and an alert on failure; one success doesn't show it is reliable. Fixed 2026-12-12: `kick.sh` tries 6 times
   5 min apart and shows a Mac notification if all fail; the session keeper is now the main driver, the Mac a bonus.
+- **2026-12-14 — the fix for unreliable cron was started by cron.** The session keeper's first live day: none of its 5 cron starts
+  fired, so it never ran (GitHub fired the bot's own cron once, before the open). The bot ran in-session only twice, both from the Mac
+  (10:31 and 15:02 ET); no trade missed. The only test before go-live was a manual weekend dispatch, which never exercised the cron
+  start. A fix for an unreliable trigger must not start from that same trigger: test the real start path before relying on it.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
