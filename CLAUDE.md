@@ -115,6 +115,11 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   fired, so it never ran (GitHub fired the bot's own cron once, before the open). The bot ran in-session only twice, both from the Mac
   (10:31 and 15:02 ET); no trade missed. The only test before go-live was a manual weekend dispatch, which never exercised the cron
   start. A fix for an unreliable trigger must not start from that same trigger: test the real start path before relying on it.
+- **2026-12-15 — "never fired" was really "fired about 20 hours late".** Yesterday I wrote that none of the session keeper's 5 cron starts
+  fired; this morning's plan then said "a cron start fired at 08:34 UTC". The first cron is 11:11 UTC, so the 08:34 and 10:18 starts
+  can only be Monday's; all five fit Monday's times 20–22 h late. Today's full coverage (14 keeper runs, 09:32–15:55 ET) was therefore
+  luck. A start landing between the close and midnight New York time just stops, and Monday has no Sunday cron to arrive late.
+  Compare each run's start time with its cron time before saying a schedule worked or failed. Fix proposed to the user, not applied.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
