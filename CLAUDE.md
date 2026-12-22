@@ -111,6 +111,10 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   trigger got through, but also during a 2-second wake, so that success was partly luck. No runs after 12:01 ET; no trade missed. A trigger
   needs retries and an alert on failure; one success doesn't show it is reliable. Fixed 2026-12-12: `kick.sh` tries 6 times
   5 min apart and shows a Mac notification if all fail; the session keeper is now the main driver, the Mac a bonus.
+- **2026-12-12 — the backtest behind a decision didn't match the live schedule.** `backtest_longterm.py`, which the user's 11-20 choice
+  of yearly rebalancing rests on, started its yearly cycle in the first month after the lookback (July), while live rebalances in
+  December. Re-run in `backtest_rebalfreq.py`: only 0.2–0.3 pts/yr apart, so the decision stands, but the anchor month alone moves
+  yearly results by 3–4 pts/yr. When a backtest backs a live rule, check that its dates and schedule match the config (test in `RebalanceAnchor`).
 - **2026-12-14 — the fix for unreliable cron was started by cron.** The session keeper's first live day: none of its 5 cron starts
   fired, so it never ran (GitHub fired the bot's own cron once, before the open). The bot ran in-session only twice, both from the Mac
   (10:31 and 15:02 ET); no trade missed. The only test before go-live was a manual weekend dispatch, which never exercised the cron
@@ -120,6 +124,15 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   can only be Monday's; all five fit Monday's times 20–22 h late. Today's full coverage (14 keeper runs, 09:32–15:55 ET) was therefore
   luck. A start landing between the close and midnight New York time just stops, and Monday has no Sunday cron to arrive late.
   Compare each run's start time with its cron time before saying a schedule worked or failed. Fix proposed to the user, not applied.
+- **2026-12-19 — a lesson and its test sat uncommitted for a week.** The 2026-12-12 lesson (backtest anchor month) and its
+  `RebalanceAnchor` test were written to `CLAUDE.md` and `tests/test_rules.py` but never committed, while later lessons were. So GitHub
+  never ran that test before trading. Found from `git status` during the Dec 19 weekly review. A lesson isn't recorded until it is committed:
+  check `git status` at the end of every routine that edits the repo, and list anything left uncommitted in its report.
+- **2026-12-21 — "6 tries, 5 minutes apart" was really 3 tries over 5 hours.** The Dec 12 fix says `kick.sh` retries 6 times 5 min apart.
+  Its `sleep 300` pauses while the Mac sleeps, so today's 11:50 PT trigger tried at 11:55, 13:14 (both: GitHub unreachable) and 17:03 PT,
+  after the close; it was still waiting to try again hours later and no alert had fired. With the keeper's first start 9 h late (20:11 UTC),
+  the bot had no run from 10:58 to 15:12 ET; no trade was missed. Describe a retry by when it actually fires, not by its sleep value, and give
+  a trigger a deadline (stop at the close). Fix proposed to the user, not applied.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 

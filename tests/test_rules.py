@@ -304,6 +304,26 @@ class NetworkRetry(unittest.TestCase):
                 retry(lambda: (_ for _ in ()).throw(requests.exceptions.ConnectionError()), wait=0)
 
 
+class RebalanceAnchor(unittest.TestCase):
+    """2026-12-12: backtest_longterm.py rebalanced yearly in July while live rebalances in December.
+    The rebalance-frequency backtest must trade only in the anchor month after the first buy."""
+
+    def test_yearly_backtest_trades_only_in_december(self):
+        import numpy as np
+        import backtest_rebalfreq as rf
+        days = pd.bdate_range("2020-01-01", "2023-12-31")
+        rng = np.random.default_rng(0)
+        closes = pd.DataFrame(np.exp(np.cumsum(rng.normal(0, 0.02, (len(days), 4)), axis=0)) * 100,
+                              index=days, columns=list("ABCD"))
+        log = []
+        rf.run(closes, closes, 2, every_months=12, log=log)
+        self.assertGreater(len(log), 2)
+        self.assertTrue(all(d.month == 12 for d in log[1:]), [str(d.date()) for d in log])
+        log6 = []
+        rf.run(closes, closes, 2, every_months=6, log=log6)
+        self.assertTrue(all(d.month in (6, 12) for d in log6[1:]))
+
+
 class RiskCheck(unittest.TestCase):
     """2026-12-12: an independent pre-trade check with veto power (TradingAgents-style risk desk)."""
 
