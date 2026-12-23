@@ -133,6 +133,11 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   after the close; it was still waiting to try again hours later and no alert had fired. With the keeper's first start 9 h late (20:11 UTC),
   the bot had no run from 10:58 to 15:12 ET; no trade was missed. Describe a retry by when it actually fires, not by its sleep value, and give
   a trigger a deadline (stop at the close). Fix proposed to the user, not applied.
+- **2026-12-22 — the news scorer counts a different company with a similar name.** Both of MRK's scored headlines today (+1 and −1) were about
+  Merck KGaA, a separate German company. They cancelled out, so no trade effect, but the Dec 5 fix (`is_broker_note`) only covers JPM and GS
+  broker notes, so real bad news at Merck KGaA would push MRK toward the −4 sell. After fixing one wrong-company case, look for the others.
+  `test_merck_kgaa_is_not_merck` records it as an expected failure (a plain failing test would block trading); remove that marker in the
+  same commit as the fix, or the suite fails. Fix proposed to the user, not applied.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 

@@ -217,6 +217,16 @@ class NewsAttribution(unittest.TestCase):
         self.assertEqual(headline_score("Visa Reports Holiday Fraud Prevention Data"), 0)
         self.assertEqual(headline_score("Company faces securities fraud lawsuit"), -1)
 
+    @unittest.expectedFailure  # known bug, fix not approved yet; REMOVE this line in the same commit as the fix
+    def test_merck_kgaa_is_not_merck(self):
+        """2026-12-22: Merck KGaA (a separate German company) headlines counted toward MRK's score."""
+        from types import SimpleNamespace as NS
+        from signals import NewsScorer
+        s = NewsScorer(3)
+        item = NS(symbols=["MRK"], headline="Jefferies Downgrades Merck KGaA to 'Hold'")
+        s.client = NS(get_news=lambda request: NS(data={"news": [item]}))
+        self.assertEqual(s.score("MRK")[0], 0)
+
 
 class BacktestDataTest(unittest.TestCase):
     """2026-11-28: yfinance dropped UNH and a backtest ran on 28 stocks without saying so."""
