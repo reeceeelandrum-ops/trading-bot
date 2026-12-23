@@ -194,6 +194,14 @@ class Scanner(unittest.TestCase):
         self.assertAlmostEqual(x_down, -(a - s))
         self.assertIsNone(grade(found, 6, "up", a_open, a_close, s_open, s_close))  # horizon not reached
 
+    @unittest.expectedFailure  # known bug, fix not approved yet; REMOVE this line in the same commit as the fix
+    def test_grade_refuses_a_missing_session(self):
+        """2026-12-23: Yahoo had no row for Dec 22 (a trading day), which silently shifts the graded window."""
+        from scanner_eval import grade
+        days = pd.to_datetime(["2026-12-18", "2026-12-21", "2026-12-23", "2026-12-24"])  # Dec 22 missing
+        px = pd.Series([10.0, 11, 13, 14], index=days)
+        self.assertIsNone(grade(pd.Timestamp("2026-12-18"), 3, "up", px, px, px, px))
+
 
 class News(unittest.TestCase):
     def test_headline_score(self):

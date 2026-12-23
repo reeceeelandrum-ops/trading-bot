@@ -138,6 +138,11 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   broker notes, so real bad news at Merck KGaA would push MRK toward the −4 sell. After fixing one wrong-company case, look for the others.
   `test_merck_kgaa_is_not_merck` records it as an expected failure (a plain failing test would block trading); remove that marker in the
   same commit as the fix, or the suite fails. Fix proposed to the user, not applied.
+- **2026-12-23 — the scanner grader trusts Yahoo to have every trading day.** Yahoo returned no Dec 22 row for any symbol I tried, though it had
+  one last night. `scanner_eval.grade` counts sessions from Yahoo's rows, so a missing day makes it exit a day late, or enter a day late if the
+  gap is the entry day, with no warning. Nothing has been graded yet, so no result is wrong, but both open predictions' data can be affected.
+  Compare price data with the Alpaca calendar before counting days. `test_grade_refuses_a_missing_session` records it as an expected failure
+  (remove that marker in the same commit as the fix). Fix proposed to the user, not applied.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
