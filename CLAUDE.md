@@ -143,6 +143,11 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   gap is the entry day, with no warning. Nothing has been graded yet, so no result is wrong, but both open predictions' data can be affected.
   Compare price data with the Alpaca calendar before counting days. `test_grade_refuses_a_missing_session` records it as an expected failure
   (remove that marker in the same commit as the fix). Fix proposed to the user, not applied.
+- **2026-12-24 — "committed" isn't "running on GitHub".** The Dec 19 lesson says a lesson isn't recorded until it is committed, because GitHub never
+  ran the uncommitted `RebalanceAnchor` test. I then committed that test (Dec 21) but it was never pushed, so GitHub still runs 37 tests and this
+  Mac 40. All three missing ones (`RebalanceAnchor`, Merck KGaA, missing session) sit in 3 unpushed commits. No trade effect. A test protects
+  trading only once it is on `origin/main`: check `git status -sb` for "ahead", and compare the test count in the latest run log with the local one.
+  Pushing needs the user's OK.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
