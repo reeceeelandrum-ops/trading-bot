@@ -260,6 +260,16 @@ class NoCashFloor(unittest.TestCase):
         c = cfg(min_cash=0, stock_dollars="auto", max_positions=15)
         self.assertAlmostEqual(stock_dollars(c, 87_000.0), (87_000.0 - 2_000.0) / 15)
 
+    @unittest.expectedFailure  # known bug, fix not approved yet; REMOVE this line in the same commit as the fix
+    def test_stock_buys_leave_the_crypto_budget(self):
+        """2026-12-26: sizing sets the crypto budget aside, but buys may still spend it. A and B sit 10% over
+        target (inside the 125% trim band), so buying C at full size uses the $2,000 meant for the coins."""
+        c = cfg(min_cash=0, stock_dollars="auto", max_positions=3)
+        t = plan(["A", "B", "C"], {"A", "B", "C"}, {"A": 110, "B": 110}, {"A": 100.0, "B": 100.0, "C": 100.0},
+                 10_000.0, c, OK, NEWS0, {}, equity=32_000.0)
+        spent = sum(q * 100.0 for side, _, q, _ in t if side == "buy")
+        self.assertLessEqual(spent, 8_000.0)
+
 class SessionKeeper(unittest.TestCase):
     """2026-12-12: GitHub's cron skipped whole sessions; session_keeper.py dispatches the bot all session."""
 

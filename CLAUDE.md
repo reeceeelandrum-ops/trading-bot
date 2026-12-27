@@ -42,7 +42,7 @@ personal paths.
 ## Already tested — don't re-propose without new evidence
 SPY golden-cross and 200-day regime filters; 15–25% trailing stops; 12-month and 12-1 momentum
 (no better than 6-month); 5 vs 8 vs 10 vs 15 positions (10, then top-15 yearly from 2026-12-01); monthly vs quarterly vs yearly rebalancing (`backtest_longterm.py`); crypto 50/200 cross;
-volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). Details in the experiment log.
+volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); bigger crypto budget ($2,500 / $5,000 per coin: gain all from 2017–2021). Details in the experiment log.
 
 ## Lessons from other AI trading agents (2026-11 research)
 - Live LLM trading contests (Alpha Arena season 1, LiveTradeBench) mostly lost money; the losers
@@ -148,6 +148,12 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt). D
   Mac 40. All three missing ones (`RebalanceAnchor`, Merck KGaA, missing session) sit in 3 unpushed commits. No trade effect. A test protects
   trading only once it is on `origin/main`: check `git status -sb` for "ahead", and compare the test count in the latest run log with the local one.
   Pushing needs the user's OK.
+- **2026-12-26 — the crypto budget is not actually set aside.** `stock_dollars` subtracts the $2,000 crypto budget when sizing, but stock buys may spend
+  cash down to `min_cash` (0 since Dec 5), and holdings inside the 80–125% band aren't trimmed, so a rebalance can leave no cash for the coins and
+  the buy is "skipped". In `backtest_cryptobudget.py` the live $1,000 rule wanted a coin but lacked the cash on 1,670 coin-days (2016+). No live effect
+  yet: both coins are in downtrends and cash is above $2,000. My first run also showed 0 crypto trades at $1,000, and that zero is what exposed it:
+  check the trade count of every backtest row before reading its return. `test_stock_buys_leave_the_crypto_budget` records it as an expected
+  failure (remove that marker in the same commit as the fix). Fix proposed to the user, not applied.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
