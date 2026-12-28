@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from bot import blocks_buy, momentum_ranking, plan_crypto, plan_stocks, stock_dollars
-from signals import headline_score
+from signals import classify, combine
 
 ROOT = Path(__file__).resolve().parent.parent
 OK = lambda s: (True, "ok")  # noqa: E731
@@ -203,10 +203,12 @@ class Scanner(unittest.TestCase):
 
 
 class News(unittest.TestCase):
-    def test_headline_score(self):
-        self.assertEqual(headline_score("UBS Adjusts Price Target on Home Depot to $417 From $420"), -1)
-        self.assertEqual(headline_score("Goldman upgrades Visa to Buy"), 1)
-        self.assertEqual(headline_score("Company defines new strategy"), 0)  # 'fine' inside 'defines' is not a match
+    def test_headline_points(self):
+        self.assertEqual(classify("HD", "UBS Adjusts Price Target on Home Depot to $417 From $420"), ("", 0))  # follows the price
+        self.assertEqual(classify("V", "Goldman upgrades Visa to Buy")[1], 1)
+        self.assertEqual(classify("NKE", "Truist Securities Downgrades Nike to Hold From Sell")[1], 1)  # really an upgrade
+        self.assertEqual(classify("VZ", "Verizon Announces NFL Stadium Network Upgrades")[1], 0)
+        self.assertEqual(classify("AAPL", "Apple defines new strategy")[1], 0)
 
 
 class NewsAttribution(unittest.TestCase):
@@ -221,8 +223,8 @@ class NewsAttribution(unittest.TestCase):
         self.assertFalse(is_broker_note("WMT", "Goldman Sachs Maintains Buy on Walmart"))  # the rated company keeps it
 
     def test_fraud_needs_an_accusation(self):
-        self.assertEqual(headline_score("Visa Reports Holiday Fraud Prevention Data"), 0)
-        self.assertEqual(headline_score("Company faces securities fraud lawsuit"), -1)
+        self.assertEqual(classify("V", "Visa Reports Holiday Fraud Prevention Data")[1], 0)
+        self.assertEqual(classify("V", "Visa faces securities fraud lawsuit")[1], -1)
 
     def test_merck_kgaa_is_not_merck(self):
         """2026-12-22: Merck KGaA (a separate German company) headlines counted toward MRK's score."""
@@ -235,6 +237,43 @@ class NewsAttribution(unittest.TestCase):
         # News about the real Merck still counts.
         item.headline, s.cache = "Jefferies Downgrades Merck & Co. to 'Hold'", {}
         self.assertEqual(s.score("MRK")[0], -1)
+
+
+class NewsScorerRebuild(unittest.TestCase):
+    """2026-12-27: on unseen headlines the old scorer reached the -4 sell line on 27 stock-days, mostly from price-target trims."""
+
+    def total(self, sym, *headlines):
+        return combine([(*classify(sym, h), h) for h in headlines])
+
+    def test_noise_cannot_sell(self):
+        self.assertEqual(self.total("MCD", *[f"{b} Adjusts Price Target on McDonald's to $29{i} From $310" for i, b in enumerate(["RBC", "UBS", "BMO", "HSBC", "Baird"])]), 0)
+        self.assertEqual(self.total("MSFT", *[f"{n} Class Action Lawsuit Filed Against Microsoft Corporation" for n in ["New", "Another", "Additional", "Securities", "Third"]]), -1)
+        for sym, h in [("BA", "Jury Rules in Favor of Boeing in LOT Polish Airlines 737 MAX Lawsuit"),
+                       ("UNH", "Federal Judge Dismisses Medicare-Fraud Lawsuit Against UnitedHealth Group"),
+                       ("DIS", "Disney to Acquire Assets from Character.ai Following Bankruptcy Filing"),
+                       ("KO", "Coca-Cola Europacific Partners Recalls Sprite Cans Due to Labeling Error"),
+                       ("DIS", "Distil plc Places Main Operating Subsidiary into Administration and CEO Resigns"),
+                       ("JPM", "JPMorgan Chase Strategists Warn of Increased Credit-Rating Downgrade Risk")]:
+            self.assertEqual(classify(sym, h)[1], 0, h)
+
+    def test_real_disasters_still_sell(self):
+        for sym, *hs in [("BA", "FAA Grounds All Boeing 737 MAX Jets After Second Crash", "Boeing Fleet Grounded Worldwide"),
+                         ("UNH", "UnitedHealth Suspends 2025 Outlook as CEO Steps Down", "UnitedHealth Under Criminal Investigation for Possible Fraud"),
+                         ("CRM", "Salesforce to Restate Results After Accounting Irregularities", "Salesforce Stock Drops After SEC Files Fraud Charges"),
+                         ("GS", "Goldman Sachs Hit With Fraud Charges Over Client Accounts", "Goldman Sachs Files for Bankruptcy Protection"),
+                         ("NKE", "Nike Cuts Full-Year Guidance", "Nike Shares Tumble After Outlook Cut", "Barclays Downgrades Nike to Underweight")]:
+            self.assertLessEqual(self.total(sym, *hs), -4, hs)
+
+    def test_one_severe_headline_is_not_enough_and_good_news_cannot_hide_two(self):
+        a, b = "Salesforce to Restate Results", "SEC Files Fraud Charges Against Salesforce"
+        self.assertEqual(self.total("CRM", a), -2)
+        self.assertEqual(self.total("CRM", a, a), -2)  # the same headline twice is one report
+        self.assertLessEqual(self.total("CRM", a, b, "Salesforce Raises Full-Year Guidance", "UBS Upgrades Salesforce to Buy"), -4)
+
+    def test_every_live_stock_has_a_name_pattern(self):
+        from bot import load_config
+        from signals import COMPANY
+        self.assertEqual([s for s in load_config()["universe"] if s not in COMPANY], [])
 
 
 class BacktestDataTest(unittest.TestCase):

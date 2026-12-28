@@ -50,3 +50,12 @@ jobs:
           else
             python bot.py
           fi
+
+      # After trading, so it can't affect a trade. Fails, and so emails, only when a held company reports
+      # bankruptcy, unreliable past accounts or a cyberattack to the SEC.
+      - name: Serious SEC filings
+        if: ${{ !cancelled() }}
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: python early_news.py --cloud

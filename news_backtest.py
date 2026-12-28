@@ -22,7 +22,7 @@ import yfinance as yf
 from dotenv import load_dotenv
 
 from bot import HERE, NY, load_config
-from signals import headline_score
+from signals import classify, combine
 
 CACHE = HERE / ".cache" / "news"
 DAYS = 215
@@ -46,7 +46,7 @@ def fetch_news(symbols):
             if n["n"] <= 3:  # same filter the bot uses: stories mainly about this company
                 rows.append({"symbol": sym, "time": pd.Timestamp(n["t"]), "headline": n["h"]})
     df = pd.DataFrame(rows)
-    df["score"] = df.headline.map(headline_score)
+    df[["topic", "score"]] = [classify(s, h) for s, h in zip(df.symbol, df.headline)]
     # A headline counts for the next trading session if published before that day's open.
     t = df.time.dt.tz_convert(NY)
     df["day"] = (t + pd.Timedelta(hours=14, minutes=30)).dt.normalize().dt.tz_localize(None)  # after 9:30 -> next day
@@ -55,10 +55,13 @@ def fetch_news(symbols):
 
 def daily_scores(news, index, symbols, window=3):
     """3-calendar-day rolling sum of headline scores known before each day's open."""
-    s = news.groupby(["day", "symbol"]).score.sum().unstack(fill_value=0)
-    full = pd.date_range(index.min() - pd.Timedelta(days=10), index.max(), freq="D")
-    s = s.reindex(full, fill_value=0).reindex(columns=symbols, fill_value=0)
-    return s.rolling(window, min_periods=1).sum().reindex(index)
+    out = pd.DataFrame(0, index=index, columns=symbols)
+    for sym, g in news[news.score != 0].groupby("symbol"):
+        for day in index:
+            w = g[(g.day <= day) & (g.day > day - pd.Timedelta(days=window))]
+            if len(w):
+                out.loc[day, sym] = combine(list(zip(w.topic, w.score, w.headline)))
+    return out
 
 
 def event_study(score, opens, closes, level, label):
@@ -123,6 +126,7 @@ def replay(opens, closes, score, cfg, use_news):
 
 def main():
     cfg = load_config()
+    cfg["news_block_buy_score"] = cfg["news_block_buy_score"] if cfg["news_block_buy_score"] is not None else -99  # off
     uni = cfg["universe"]
     print(f"Downloading/caching ~{DAYS} days of Alpaca headlines for {len(uni)} stocks...")
     news = fetch_news(uni)

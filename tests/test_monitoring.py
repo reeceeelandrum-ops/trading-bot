@@ -38,6 +38,39 @@ class Scoreboard(unittest.TestCase):
         self.assertFalse(all(t[1] for t in sb.verdict(date(2027, 12, 1), good, {**drop, "bot": -11.5})))
 
 
+class EarlyNewsOnGitHub(unittest.TestCase):
+    """2026-12-27: serious SEC filings by held companies fail the GitHub run (= an email), without needing the Mac."""
+
+    def run_cloud(self, filings):
+        import early_news as e
+        keep = e.held_symbols, e.fetch
+        e.held_symbols, e.fetch = lambda: {"AAPL", "ZZZZ"}, lambda since, only=None: (filings if only == {"AAPL"} else [], [])
+        try:
+            return e.cloud(datetime(2026, 12, 28, 18, tzinfo=timezone.utc))
+        finally:
+            e.held_symbols, e.fetch = keep
+
+    def test_only_serious_filings_alert(self):
+        f = dict(symbol="AAPL", accepted_utc="x", url="u")
+        self.assertEqual(self.run_cloud([]), 0)
+        self.assertEqual(self.run_cloud([{**f, "kind": "earnings"}]), 0)
+        self.assertEqual(self.run_cloud([{**f, "kind": "BANKRUPTCY"}]), 1)
+
+    def test_first_run_covers_the_weekend(self):
+        from early_news import cloud_window
+        monday_open = datetime(2026, 12, 28, 14, 35, tzinfo=timezone.utc)
+        self.assertLess(cloud_window(monday_open), datetime(2026, 12, 25, tzinfo=timezone.utc))
+        midday = datetime(2026, 12, 28, 18, tzinfo=timezone.utc)
+        self.assertEqual(midday - cloud_window(midday), timedelta(minutes=40))
+
+    def test_brief_window_and_repeats(self):
+        from news_brief import dedupe, last_close
+        self.assertEqual(last_close(datetime(2026, 12, 28, 14, tzinfo=timezone.utc)).strftime("%m-%d %H"), "12-25 16")  # Monday morning -> Friday
+        got = dedupe([(1, "Boeing Awarded $197.3 Million Special Operations Aircraft Contract"), (2, "Boeing Awarded Special Operations Aircraft Contract"),
+                      (3, "Nike Cuts Guidance")])
+        self.assertEqual([n for _, n in got], [2, 1])
+
+
 class Watchdog(unittest.TestCase):
     OPEN = datetime(2026, 12, 28, 14, 30, tzinfo=timezone.utc)
     CLOSE = datetime(2026, 12, 28, 21, 0, tzinfo=timezone.utc)

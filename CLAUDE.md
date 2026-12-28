@@ -142,7 +142,7 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   after the close; it was still waiting to try again hours later and no alert had fired. With the keeper's first start 9 h late (20:11 UTC),
   the bot had no run from 10:58 to 15:12 ET; no trade was missed. Describe a retry by when it actually fires, not by its sleep value, and give
   a trigger a deadline (stop at the close). Fix proposed to the user, not applied.
-- **2026-12-22 — the news scorer counts a different company with a similar name.** Both of MRK's scored headlines today (+1 and −1) were about Merck KGaA, a separate German company. They cancelled out, so no trade effect, but the Dec 5 fix (`is_broker_note`) only covers JPM and GS broker notes, so real bad news at Merck KGaA would push MRK toward the −4 sell. After fixing one wrong-company case, look for the others. `test_merck_kgaa_is_not_merck` records it as an expected failure (a plain failing test would block trading); remove that marker in the same commit as the fix, or the suite fails. Fixed 2026-12-27: `signals.LOOKALIKES` (add other same-name companies there).
+- **2026-12-22 — the news scorer counts a different company with a similar name.** Both of MRK's scored headlines today (+1 and −1) were about Merck KGaA, a separate German company. They cancelled out, so no trade effect, but the Dec 5 fix (`is_broker_note`) only covers JPM and GS broker notes, so real bad news at Merck KGaA would push MRK toward the −4 sell. After fixing one wrong-company case, look for the others. `test_merck_kgaa_is_not_merck` records it as an expected failure (a plain failing test would block trading); remove that marker in the same commit as the fix, or the suite fails. Fixed 2026-12-27: now in `signals.OTHER_COMPANY` (add other same-name companies there).
 - **2026-12-23 — the scanner grader trusts Yahoo to have every trading day.** Yahoo returned no Dec 22 row for any symbol I tried, though it had one last night. `scanner_eval.grade` counts sessions from Yahoo's rows, so a missing day makes it exit a day late, or enter a day late if the gap is the entry day, with no warning. Nothing has been graded yet, so no result is wrong, but both open predictions' data can be affected. Compare price data with the Alpaca calendar before counting days. `test_grade_refuses_a_missing_session` records it as an expected failure (remove that marker in the same commit as the fix). Fixed 2026-12-27: `grade` counts sessions from the NYSE calendar and refuses to grade across a gap.
 - **2026-12-24 — "committed" isn't "running on GitHub".** The Dec 19 lesson says a lesson isn't recorded until it is committed, because GitHub never
   ran the uncommitted `RebalanceAnchor` test. I then committed that test (Dec 21) but it was never pushed, so GitHub still runs 37 tests and this
@@ -157,6 +157,10 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   My tests covered single functions, not whole runs: `tests/test_full_run.py` now drives `bot.main()` against a fake broker. For every guard, test what it must let through.
 - **2026-12-27 — I compared the bot with SPY from different starting prices.** I priced SPY at the Nov 19 close (715.87) though the bot bought
   around 13:07 ET, with SPY near 721–722, so I overstated the bot's lag: about $1,260, not $2,090. Benchmark each buy from the minute it filled.
+- **2026-12-27 — the news score mostly counted noise.** On unseen headlines the old keyword scorer reached the -4 sell line on 27 stock-days, mostly from
+  small price-target trims and repeated law-firm adverts; 9 separate needless sales in 7 months. I had fixed misreads one at a time for five weeks
+  without reading a whole sample. When a second misread turns up, read 100. Rebuilt (`signals.classify`, `combine`): a topic counts once, only severe
+  news counts twice, the headline must name the company. Every new stock in the universe needs an entry in `signals.COMPANY` (test in `NewsScorerRebuild`).
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
@@ -171,6 +175,9 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
 - `scoreboard.py` (run by `obsidian_sync.py`, daily): the bot vs SPY, an equal split of its list and SPMO, same dollars at the same minutes.
   The pass marks in it were fixed on 2026-12-28 and are judged on 2027-12-01. Never loosen them after seeing results.
 - `watchdog.py` (Mac, weekdays 7:35, 9:35, 11:35 PT): alerts and runs `kick.sh` if the bot hasn't run. Useless while the Mac sleeps.
+- `early_news.py --cloud` (GitHub, after every bot run): fails the run, so GitHub emails, only if a held company files a bankruptcy, unreliable-accounts or
+  cyberattack 8-K. It runs after trading and can't affect it.
+- `news_brief.py`: ranked overnight filings and headlines for the pre-market routine. Read-only.
 - `early_news.py` (Mac, every 10 minutes): SEC filing alerts. Logs in `~/.trading-bot/`.
 
 ## Safety

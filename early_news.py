@@ -8,6 +8,7 @@ already moved, so this LOGS AND ALERTS ONLY. It never trades and bot.py does not
 
     .venv/bin/python early_news.py              # check once: log new filings, alert for held stocks
     .venv/bin/python early_news.py --hours 72   # just list the last 72 hours
+    python early_news.py --cloud                # on GitHub after each bot run: fails (= emails) only for a serious filing
 """
 import argparse
 import csv
@@ -52,11 +53,13 @@ def parse(symbol: str, submissions: dict, since: datetime) -> list[dict]:
     return out
 
 
-def fetch(since: datetime) -> tuple[list[dict], list[str]]:
+def fetch(since: datetime, only: set[str] | None = None) -> tuple[list[dict], list[str]]:
     import requests
     s, found, failed = requests.Session(), [], []
     s.headers["User-Agent"] = "trading-research-script/1.0"
     for sym, cik in CIK.items():
+        if only is not None and sym not in only:
+            continue
         try:
             r = s.get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", timeout=20)
             r.raise_for_status()
@@ -67,6 +70,29 @@ def fetch(since: datetime) -> tuple[list[dict], list[str]]:
                 break  # SEC or network down: stop asking
         time.sleep(0.15)  # the SEC allows at most 10 requests a second
     return sorted(found, key=lambda f: f["accepted_utc"]), failed
+
+
+SERIOUS = {"BANKRUPTCY", "PAST ACCOUNTS UNRELIABLE", "CYBERSECURITY INCIDENT"}
+
+
+def cloud_window(now: datetime) -> datetime:
+    """How far back a GitHub run looks. Runs are ~30 min apart; the first ones of the day also cover the night or weekend."""
+    ny = now.astimezone(NY)
+    first_runs = ny.weekday() < 5 and (9, 0) <= (ny.hour, ny.minute) < (10, 15)
+    return now - (timedelta(days=4) if first_runs else timedelta(minutes=40))
+
+
+def cloud(now: datetime) -> int:
+    """For GitHub: 1 (GitHub then emails) when a held company files something serious. Doesn't need the Mac."""
+    held = held_symbols() & set(CIK)
+    found, failed = fetch(cloud_window(now), held)
+    print(f"SEC filings: checked {len(held) - len(failed)} of {len(held)} held companies")
+    for f in found:
+        print(f"  {f['symbol']} {f['kind']} {f['accepted_utc']} {f['url']}")
+    serious = [f for f in found if f["kind"] in SERIOUS]
+    for f in serious:
+        print(f"::error::{f['symbol']} told the SEC: {f['kind']}. The bot does NOT trade on this; please read {f['url']}")
+    return 1 if serious else 0
 
 
 def held_symbols() -> set[str]:
@@ -84,8 +110,11 @@ def held_symbols() -> set[str]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, help="only list filings from the last N hours")
+    ap.add_argument("--cloud", action="store_true", help="for GitHub: fail the run if a held company files something serious")
     args = ap.parse_args()
     now = datetime.now(timezone.utc)
+    if args.cloud:
+        raise SystemExit(cloud(now))
     found, failed = fetch(now - timedelta(hours=args.hours or 24))
     if failed:
         print("could not read:", ", ".join(failed[:8]))
@@ -112,8 +141,10 @@ def main():
                                     f["symbol"], f["kind"], f["accepted_utc"], f["url"]])
     mine = [] if first_run else [f for f in new if f["symbol"] in held_symbols()]
     if mine:
+        mine.sort(key=lambda f: f["kind"] not in SERIOUS)  # serious first
         text = "; ".join(f"{f['symbol']}: {f['kind']}" for f in mine[:4])
-        subprocess.run(["osascript", "-e", "on run a\ndisplay notification (item 1 of a) with title \"New SEC filing\"\nend run", text])
+        subprocess.run(["osascript", "-e", "on run a\ndisplay notification (item 1 of a) with title (item 2 of a)\nend run",
+                        text, "SERIOUS SEC filing" if mine[0]["kind"] in SERIOUS else "New SEC filing"])
 
 
 if __name__ == "__main__":
