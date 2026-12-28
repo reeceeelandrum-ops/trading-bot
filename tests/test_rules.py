@@ -256,6 +256,28 @@ class NewsScorerRebuild(unittest.TestCase):
                        ("JPM", "JPMorgan Chase Strategists Warn of Increased Credit-Rating Downgrade Risk")]:
             self.assertEqual(classify(sym, h)[1], 0, h)
 
+    def test_someone_elses_disaster_never_sells(self):
+        for sym, *hs in [
+            ("WMT", "Walmart Vendor Files for Bankruptcy", "Rite Aid Files For Bankruptcy; Walmart, Kroger Stand To Benefit"),
+            ("UNH", "Luigi Mangione Indicted In UnitedHealthcare CEO Killing", "Mangione Faces Federal Criminal Charges In UnitedHealth Executive's Death"),
+            ("V", "Visa Cuts Fraud Charges 30%", "Visa Tool Cuts Fraud Charges For Merchants"),
+            ("PG", "Procter & Gamble Announces Voluntary Delisting From Euronext Paris", "Procter & Gamble Delisting From Euronext Paris Takes Effect"),
+            ("GS", "Ex-Goldman Sachs Analyst Indicted For Insider Trading", "Former Goldman Banker Faces Criminal Charges"),
+            ("MCD", "McDonald's Franchisee Files For Bankruptcy", "Large McDonald's Franchisee Files for Chapter 11 Bankruptcy"),
+            ("AMZN", "Amazon Layoffs To Continue In 2026", "Amazon Recalls Power Banks", "FTC Antitrust Trial Against Amazon Begins", "Amazon Stock Slumps With Tech"),
+            ("NVDA", "Nebius Breaks Ground on Missouri AI Factory Campus with NVIDIA Support")]:
+            self.assertGreater(self.total(sym, *hs), -4, hs)
+
+    def test_disasters_missed_before_2026_12_27(self):
+        for sym, *hs in [
+            ("BA", "FAA Orders Grounding of Boeing 737 MAX Aircraft", "FAA Grounds 737 MAX Fleet After Second Crash"),
+            ("BA", "Boeing Files for Bankruptcy Protection to Resolve Crash Claims", "Boeing Suspends Dividend To Avoid Cash Crunch"),
+            ("CAT", "Caterpillar Files Chapter 11", "SEC Charges Caterpillar With Fraud"),
+            ("CAT", "Caterpillar to Restate Previously Issued Financial Statements", "Caterpillar Withdraws Full-Year 2026 Guidance"),
+            ("KO", "Coca-Cola Suspends Its Quarterly Dividend", "Coca-Cola Under Criminal Investigation"),
+            ("JPM", "JPMorgan Suspends Dividend After Fed Stress Test", "JPMorgan to Restate First-Quarter Results")]:
+            self.assertLessEqual(self.total(sym, *hs), -4, hs)
+
     def test_real_disasters_still_sell(self):
         for sym, *hs in [("BA", "FAA Grounds All Boeing 737 MAX Jets After Second Crash", "Boeing Fleet Grounded Worldwide"),
                          ("UNH", "UnitedHealth Suspends 2025 Outlook as CEO Steps Down", "UnitedHealth Under Criminal Investigation for Possible Fraud"),

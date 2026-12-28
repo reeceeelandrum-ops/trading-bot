@@ -8,11 +8,12 @@ already moved, so this LOGS AND ALERTS ONLY. It never trades and bot.py does not
 
     .venv/bin/python early_news.py              # check once: log new filings, alert for held stocks
     .venv/bin/python early_news.py --hours 72   # just list the last 72 hours
-    python early_news.py --cloud                # on GitHub after each bot run: fails (= emails) only for a serious filing
+    python early_news.py --cloud                # on GitHub after each bot run: opens an issue (= email) for a serious filing
 """
 import argparse
 import csv
 import json
+import os
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
@@ -75,24 +76,34 @@ def fetch(since: datetime, only: set[str] | None = None) -> tuple[list[dict], li
 SERIOUS = {"BANKRUPTCY", "PAST ACCOUNTS UNRELIABLE", "CYBERSECURITY INCIDENT"}
 
 
-def cloud_window(now: datetime) -> datetime:
-    """How far back a GitHub run looks. Runs are ~30 min apart; the first ones of the day also cover the night or weekend."""
-    ny = now.astimezone(NY)
-    first_runs = ny.weekday() < 5 and (9, 0) <= (ny.hour, ny.minute) < (10, 15)
-    return now - (timedelta(days=4) if first_runs else timedelta(minutes=40))
+def reported_titles() -> set[str]:
+    r = subprocess.run(["gh", "issue", "list", "--state", "all", "--limit", "200", "--json", "title"], capture_output=True, text=True, timeout=60, check=True)
+    return {i["title"] for i in json.loads(r.stdout)}
 
 
-def cloud(now: datetime) -> int:
-    """For GitHub: 1 (GitHub then emails) when a held company files something serious. Doesn't need the Mac."""
+def open_issue(title: str, body: str):
+    subprocess.run(["gh", "issue", "create", "--title", title, "--body", body], capture_output=True, text=True, timeout=60, check=True)
+
+
+def cloud(now: datetime, dry_run: bool = False) -> int:
+    """For GitHub: open one issue, which GitHub emails to the owner, per serious filing by a held company.
+
+    Looks back 4 days every time, because runs can start late or be hours apart, and skips filings that already
+    have an issue. Returns 1 only when the check itself failed."""
     held = held_symbols() & set(CIK)
-    found, failed = fetch(cloud_window(now), held)
-    print(f"SEC filings: checked {len(held) - len(failed)} of {len(held)} held companies")
+    found, failed = fetch(now - timedelta(days=4), held)
+    read = len(held) - len(failed)
+    print(f"SEC filings: read {read} of {len(held)} held companies" + (f"; could not read {', '.join(failed)}" if failed else ""))
     for f in found:
         print(f"  {f['symbol']} {f['kind']} {f['accepted_utc']} {f['url']}")
     serious = [f for f in found if f["kind"] in SERIOUS]
-    for f in serious:
-        print(f"::error::{f['symbol']} told the SEC: {f['kind']}. The bot does NOT trade on this; please read {f['url']}")
-    return 1 if serious else 0
+    if serious and not dry_run:
+        known = reported_titles()
+        for f in serious:
+            title = f"SEC filing: {f['symbol']} {f['kind']} ({f['id']})"
+            if title not in known:
+                open_issue(title, f"@{os.environ.get('GITHUB_REPOSITORY_OWNER', '')} {f['symbol']} told the SEC: {f['kind']}.\n\n{f['url']}\n\nThe bot does not trade on this. Please read it.")
+    return 1 if failed and (len(failed) >= 5 or read <= 0) else 0
 
 
 def held_symbols() -> set[str]:
@@ -110,11 +121,12 @@ def held_symbols() -> set[str]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, help="only list filings from the last N hours")
-    ap.add_argument("--cloud", action="store_true", help="for GitHub: fail the run if a held company files something serious")
+    ap.add_argument("--cloud", action="store_true", help="for GitHub: open an issue if a held company files something serious")
+    ap.add_argument("--dry-run", action="store_true", help="with --cloud: open no issues")
     args = ap.parse_args()
     now = datetime.now(timezone.utc)
     if args.cloud:
-        raise SystemExit(cloud(now))
+        raise SystemExit(cloud(now, args.dry_run))
     found, failed = fetch(now - timedelta(hours=args.hours or 24))
     if failed:
         print("could not read:", ", ".join(failed[:8]))

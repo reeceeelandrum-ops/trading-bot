@@ -22,6 +22,10 @@ on:
 concurrency:
   group: trading-bot  # never two runs at once
 
+permissions:
+  contents: read
+  issues: write  # to report failures; see the last step
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
@@ -40,6 +44,16 @@ jobs:
       - name: Test rules
         run: python -m unittest discover -s tests -v
 
+      # Which problems were already emailed. If this is ever lost, the only effect is a repeated email.
+      - name: Load sent alerts
+        id: alerts
+        uses: actions/cache/restore@v5
+        continue-on-error: true
+        with:
+          path: alerts.json
+          key: alerts-latest
+          restore-keys: alerts-
+
       - name: Run bot
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
@@ -51,11 +65,33 @@ jobs:
             python bot.py
           fi
 
-      # After trading, so it can't affect a trade. Fails, and so emails, only when a held company reports
-      # bankruptcy, unreliable past accounts or a cyberattack to the SEC.
+      - name: Save sent alerts
+        if: ${{ !cancelled() && hashFiles('alerts.json') != '' && steps.alerts.outputs.cache-matched-key != format('alerts-{0}', hashFiles('alerts.json')) }}
+        uses: actions/cache/save@v5
+        continue-on-error: true
+        with:
+          path: alerts.json
+          key: alerts-${{ hashFiles('alerts.json') }}
+
+      # After trading, so it can't affect a trade. Opens an issue when a held company reports bankruptcy,
+      # unreliable past accounts or a cyberattack to the SEC.
       - name: Serious SEC filings
         if: ${{ !cancelled() }}
         env:
           ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
-        run: python early_news.py --cloud
+          GH_TOKEN: ${{ github.token }}
+        run: python early_news.py --cloud ${{ inputs.dry_run == true && '--dry-run' || '' }}
+
+      # Runs started by the session keeper belong to github-actions[bot], so GitHub's own failure emails may not
+      # reach the owner. An issue that mentions them does. While it is open, later failures are added to it as comments.
+      - name: Report a failure
+        if: ${{ failure() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: A bot run failed
+          BODY: "@${{ github.repository_owner }} ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          open=$(gh issue list --state open --limit 200 --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$BODY"; else gh issue create --title "$TITLE" --body "$BODY"; fi

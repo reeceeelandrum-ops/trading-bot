@@ -1,5 +1,6 @@
 """Scoreboard arithmetic and the missed-run alert. No network."""
 import unittest
+from unittest import mock
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
@@ -41,31 +42,25 @@ class Scoreboard(unittest.TestCase):
 class EarlyNewsOnGitHub(unittest.TestCase):
     """2026-12-27: serious SEC filings by held companies fail the GitHub run (= an email), without needing the Mac."""
 
-    def run_cloud(self, filings):
+    def run_cloud(self, filings, known=(), failed=()):
         import early_news as e
-        keep = e.held_symbols, e.fetch
-        e.held_symbols, e.fetch = lambda: {"AAPL", "ZZZZ"}, lambda since, only=None: (filings if only == {"AAPL"} else [], [])
-        try:
-            return e.cloud(datetime(2026, 12, 28, 18, tzinfo=timezone.utc))
-        finally:
-            e.held_symbols, e.fetch = keep
+        opened = []
+        with mock.patch.multiple(e, held_symbols=lambda: {"AAPL", "ZZZZ"}, reported_titles=lambda: set(known), open_issue=lambda t, b: opened.append(t),
+                                 fetch=lambda since, only=None: (filings if only == {"AAPL"} else [], list(failed))):
+            return e.cloud(datetime(2026, 12, 28, 18, tzinfo=timezone.utc)), opened
 
-    def test_only_serious_filings_alert(self):
-        f = dict(symbol="AAPL", accepted_utc="x", url="u")
-        self.assertEqual(self.run_cloud([]), 0)
-        self.assertEqual(self.run_cloud([{**f, "kind": "earnings"}]), 0)
-        self.assertEqual(self.run_cloud([{**f, "kind": "BANKRUPTCY"}]), 1)
+    def test_only_serious_filings_alert_and_only_once(self):
+        f = dict(symbol="AAPL", accepted_utc="x", url="u", id="1")
+        title = "SEC filing: AAPL BANKRUPTCY (1)"
+        self.assertEqual(self.run_cloud([{**f, "kind": "earnings"}]), (0, []))
+        self.assertEqual(self.run_cloud([{**f, "kind": "BANKRUPTCY"}]), (0, [title]))
+        self.assertEqual(self.run_cloud([{**f, "kind": "BANKRUPTCY"}], known=[title]), (0, []))
 
-    def test_first_run_covers_the_weekend(self):
-        from early_news import cloud_window
-        monday_open = datetime(2026, 12, 28, 14, 35, tzinfo=timezone.utc)
-        self.assertLess(cloud_window(monday_open), datetime(2026, 12, 25, tzinfo=timezone.utc))
-        midday = datetime(2026, 12, 28, 18, tzinfo=timezone.utc)
-        self.assertEqual(midday - cloud_window(midday), timedelta(minutes=40))
+    def test_an_sec_outage_is_not_a_clean_check(self):
+        self.assertEqual(self.run_cloud([], failed=["AAPL (Timeout)"])[0], 1)
 
-    def test_brief_window_and_repeats(self):
-        from news_brief import dedupe, last_close
-        self.assertEqual(last_close(datetime(2026, 12, 28, 14, tzinfo=timezone.utc)).strftime("%m-%d %H"), "12-25 16")  # Monday morning -> Friday
+    def test_brief_drops_repeats(self):
+        from news_brief import dedupe
         got = dedupe([(1, "Boeing Awarded $197.3 Million Special Operations Aircraft Contract"), (2, "Boeing Awarded Special Operations Aircraft Contract"),
                       (3, "Nike Cuts Guidance")])
         self.assertEqual([n for _, n in got], [2, 1])

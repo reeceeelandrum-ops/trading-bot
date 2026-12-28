@@ -12,6 +12,7 @@ one sell per symbol per day, sells before buys) make extra runs harmless.
     python session_keeper.py            # used by .github/workflows/session-keeper.yml
 """
 
+import functools
 import os
 import subprocess
 import sys
@@ -61,20 +62,26 @@ def clock():
 
     from bot import retry
     c = TradingClient(os.environ["ALPACA_API_KEY"], os.environ["ALPACA_SECRET_KEY"], paper=True)
+    c._session.request = functools.partial(c._session.request, timeout=30)  # a hung call must not hold the keeper
     k = retry(c.get_clock)
     return k.is_open, k.next_open, k.next_close
 
 
-def dispatch(workflow: str, *fields: str) -> bool:
+def dispatch(workflow: str, *fields: str, tries: int = 3) -> bool:
     cmd = ["gh", "workflow", "run", workflow]
     for f in fields:
         cmd += ["-f", f]
-    for attempt in range(3):
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode == 0:
-            return True
-        print(f"  dispatch of {workflow} failed: {r.stderr.strip()[:200]}")
-        time.sleep(30)
+    for attempt in range(tries):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+            if r.returncode == 0:
+                return True
+            why = r.stderr.strip()[:200]
+        except subprocess.TimeoutExpired:
+            why = "no answer in 60 s"
+        print(f"  dispatch of {workflow} failed: {why}")
+        if attempt < tries - 1:
+            time.sleep(30)
     return False
 
 
@@ -105,7 +112,7 @@ def main():
         elif action == "sleep":
             time.sleep(secs)
         elif action == "handoff":
-            ok = dispatch("session-keeper.yml")
+            ok = dispatch("session-keeper.yml", tries=16)  # up to ~24 min: if this fails, nobody carries on
             print("  handed off to a fresh session keeper" if ok else "  HANDOFF FAILED")
             sys.exit(0 if ok else 1)
         else:

@@ -42,6 +42,7 @@ from signals import NewsScorer, company_check, earnings_check
 
 HERE = Path(__file__).resolve().parent
 NY = ZoneInfo("America/New_York")
+ALERTS = HERE / "alerts.json"  # problems already emailed; GitHub carries it from run to run (trading-bot.yml)
 PUBLIC_LOG = bool(os.getenv("GITHUB_ACTIONS"))  # hide balances in public run logs
 
 
@@ -163,6 +164,21 @@ def ranking_conflicts(closes: pd.DataFrame, rank: pd.Series, lookback: int, as_o
     return [s for s in rank.index if not abs(rank[s] - other.get(s, float("nan"))) <= tolerance]
 
 
+def recent_splits(symbols: list[str], since: date, today: date) -> dict[str, list[tuple[date, float]]]:
+    """{symbol: [(first day at the new price, new shares per old share)]}, from Alpaca."""
+    from alpaca.data.historical.corporate_actions import CorporateActionsClient
+    from alpaca.data.requests import CorporateActionsRequest
+
+    client = CorporateActionsClient(os.environ["ALPACA_API_KEY"], os.environ["ALPACA_SECRET_KEY"], raw_data=True)
+    raw = client.get_corporate_actions(CorporateActionsRequest(symbols=symbols, start=since, end=today))
+    out = {}
+    for x in raw.get("forward_splits", []) + raw.get("reverse_splits", []):
+        day = date.fromisoformat(x["ex_date"])
+        if day <= today and x["symbol"] in symbols:
+            out.setdefault(x["symbol"], []).append((day, float(x["new_rate"]) / float(x["old_rate"])))
+    return out
+
+
 def crypto_daily_closes(symbols: list[str], days: int) -> pd.DataFrame:
     """Completed daily (UTC) closes for crypto pairs, one column per symbol."""
     from alpaca.data.historical.crypto import CryptoHistoricalDataClient
@@ -197,7 +213,68 @@ def latest_prices(stocks: list[str], cryptos: list[str]) -> dict[str, float]:
     return out
 
 
+def last_session_close(client, now: datetime) -> datetime:
+    """When the last session before today ended. News since then hasn't been acted on yet, even after a long weekend."""
+    from alpaca.trading.requests import GetCalendarRequest
+    today = now.astimezone(NY).date()
+    try:
+        days = [d for d in retry(client.get_calendar, GetCalendarRequest(start=today - timedelta(days=10), end=today)) if d.date < today]
+        close = max(days, key=lambda d: d.date).close
+        return close if close.tzinfo else close.replace(tzinfo=NY)
+    except Exception as e:
+        print(f"  could not read the market calendar ({type(e).__name__}): reading 5 days of news")
+        return now - timedelta(days=5)
+
+
 # ---------- decisions (pure functions, no network) ----------
+
+def price_has_fallen(price: float | None, recent_closes: list[float], cfg: dict) -> bool:
+    """A second opinion on a bad-news sale: a real disaster moves the price, a misread headline doesn't.
+    True when the price can't be read, so a halted stock can still be sold."""
+    return not price or not recent_closes or price <= max(recent_closes) * (1 - cfg.get("news_sell_min_drop_pct", 0) / 100)
+
+
+def ny_day(t: datetime) -> date:
+    return t.astimezone(NY).date()
+
+
+def stale_after_split(splits: dict, orders: list, held: dict[str, float]) -> dict[str, float]:
+    """{symbol: new shares per old} for holdings whose share count the broker did not change for a split.
+
+    Paper accounts ignore splits. Replays our orders with and without the split and sees which one the broker's
+    count matches, so a count that was corrected clears by itself. A holding older than our orders counts as stale."""
+    out = {}
+    for sym, events in splits.items():
+        have, plain, adjusted, ratio_all = held.get(sym, 0.0), 0.0, 0.0, 1.0
+        steps = [(day, 0, i, ratio) for i, (day, ratio) in enumerate(sorted(events))]
+        fills = [o for o in sorted(orders, key=lambda o: o.submitted_at) if norm(o.symbol) == sym and float(o.filled_qty or 0) > 0]
+        steps += [(ny_day(o.filled_at or o.submitted_at), 1, i,
+                   float(o.filled_qty) * (1 if getattr(o.side, "value", o.side) == "buy" else -1)) for i, o in enumerate(fills)]
+        for _, is_fill, _, x in sorted(steps):
+            if not is_fill:
+                adjusted, ratio_all = adjusted * x, ratio_all * x
+                continue
+            plain, adjusted = plain + x, adjusted + x
+            if plain <= 1e-6:  # position closed: whatever comes next starts clean
+                plain = adjusted = 0.0
+        unexplained = have > max(plain, adjusted) + 1
+        if have > 0 and (unexplained or (abs(plain - adjusted) > 1e-6 and abs(have - plain) < abs(have - adjusted))):
+            out[sym] = ratio_all if unexplained else adjusted / plain
+    return out
+
+
+def rebalance_misses(targets: list[str], universe: list[str], held: dict[str, float], prices: dict[str, float],
+                     dollars: float, news_sales: set[str]) -> list[str]:
+    """What a finished rebalance left undone. Stocks sold on bad news since then are gone on purpose."""
+    out = []
+    for sym in targets:
+        have = held.get(sym, 0.0)
+        if have <= 0 and sym not in news_sales:
+            out.append(f"{sym} never bought")
+        elif have > 0 and prices.get(sym) and have * prices[sym] < dollars * 0.8:  # the bot's own top-up line
+            out.append(f"{sym} only {have * prices[sym] / dollars * 100:.0f}% of its size")
+    return out + [f"{s} never sold" for s in universe if held.get(s, 0.0) > 0 and s not in targets]
+
 
 def blocks_buy(score, cfg: dict) -> bool:
     """News buy-block. Off when news_block_buy_score is null: a test on 9,348 headlines
@@ -217,9 +294,10 @@ def stock_dollars(cfg: dict, equity: float) -> float:
 
 def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], prices: dict[str, float],
                 cash: float, cfg: dict, buy_check, news_score, news_sold: dict[str, float],
-                equity: float = 100_000.0, rebalance_window: bool = True) -> list[tuple]:
+                equity: float = 100_000.0, rebalance_window: bool = True, has_fallen=lambda s: True, frozen=()) -> list[tuple]:
     """Outside a rebalance window the bot just holds: no trims, top-ups or new target buys.
-    The very-bad-news sell and the rebound buy-back still work at any time."""
+    The very-bad-news sell and the rebound buy-back still work at any time.
+    `frozen` stocks have a wrong share count (an ignored split): only the very-bad-news sell may trade them."""
     trades = []
     dollars = stock_dollars(cfg, equity)
     # Sizing sets the crypto budget aside, so stock buys must leave it too (2026-12-26 lesson).
@@ -231,10 +309,15 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
 
     bot_held = {s for s, q in held.items() if q > 0 and s in universe}
 
-    for sym in sorted(bot_held):
+    # Worst news first, because only max_news_sells go out in a day.
+    for sym in sorted(bot_held, key=lambda s: (news_score(s) or 0, s)):
         score = news_score(sym)
         if score is not None and score <= cfg["news_sell_score"]:  # first: it applies to every holding, any time
-            trades.append(("sell", sym, held[sym], f"bad news, score {score:+d}"))
+            if sym in frozen or has_fallen(sym):  # around a split the price history can't be trusted
+                trades.append(("sell", sym, held[sym], f"bad news, score {score:+d}"))
+                continue
+            print(f"  {sym}: very bad news (score {score:+d}) but the price hasn't fallen, so not sold")
+        if sym in frozen:
             continue
         if sym not in targets:
             if rebalance_window:
@@ -251,7 +334,7 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
 
     # Between rebalances the only buys are rebounds of stocks the bot itself sold on news.
     for sym in targets if rebalance_window else [s for s in news_sold if s in universe]:
-        if sym in selling:
+        if sym in selling or sym in frozen:
             continue
         price = prices.get(sym)
         if price is None:
@@ -277,8 +360,8 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
         if sym in news_sold:
             sold_at = news_sold[sym]
             score = news_score(sym)
-            if score is not None and score <= cfg["news_sell_score"]:
-                print(f"  {sym}: rebound skipped, news is still very bad (score {score:+d})")
+            if score is None or score <= cfg["news_sell_score"]:
+                print(f"  {sym}: rebound skipped, news {'could not be read' if score is None else f'is still very bad (score {score:+d})'}")
             elif price >= sold_at * (1 + cfg["reentry_rebound_pct"] / 100):
                 trades.append(("buy", sym, qty, f"rebound: {price:.2f} is {price/sold_at*100-100:+.1f}% above news-sale price {sold_at:.2f}"))
                 cash -= price * qty
@@ -500,10 +583,25 @@ def main():
     cryptos = cfg["crypto"]["symbols"]
 
     client, held, cash, market_open, equity = None, {}, float("inf"), True, 100_000.0
-    news_sells_today, recent_fail = 0, now - timedelta(minutes=35)  # one run's worth, so each failure emails about once
+    news_sells_today, recent_fail = 0, now - timedelta(days=4)  # over a long weekend; tell_once emails each only once
     news_sold, done_today, open_symbols, bot_order_open = {}, set(), set(), False
     orders, fund_shares = [], 0.0
     problems = []  # things that went wrong but shouldn't stop the rest of the run
+    splits, frozen, split_gap, review = {}, {}, [], None
+
+    def tell_once(key, text):
+        """Fail the run (= an email) the first time only; later runs just print it."""
+        print(f"::warning::{text}")
+        try:
+            told = json.loads(ALERTS.read_text())
+        except (OSError, ValueError):
+            told = []
+        if key not in told:
+            problems.append(text)
+            try:
+                ALERTS.write_text(json.dumps([*told, key]))
+            except OSError as e:  # worst case it emails again; it must never stop a sale
+                print(f"  could not save {ALERTS.name}: {e}")
     if not args.dry_run:
         client = get_trading_client()
         account, clock = retry(client.get_account), retry(client.get_clock)
@@ -525,12 +623,24 @@ def main():
         midnight = now.astimezone(NY).replace(hour=0, minute=0, second=0, microsecond=0)
         # Newest 500 orders from the last 13 months: enough to cover a whole yearly cycle.
         orders = retry(recent_orders, client, now - timedelta(days=400))
+        if market_open:
+            try:
+                mine = [*cfg["universe"], *([cfg["park_symbol"]] if cfg.get("park_symbol") else [])]
+                splits = retry(recent_splits, mine, ny_day(now - timedelta(days=400)), ny_day(now))
+                frozen = stale_after_split(splits, orders, held)
+            except Exception as e:  # never a reason to skip a bad-news sell
+                splits, frozen, split_gap = {}, {}, ["the Alpaca split check"]
+                tell_once(f"split check {ny_day(now):%Y-%m}", f"stock splits could not be checked ({type(e).__name__})")
+            for sym, ratio in frozen.items():  # a reminder each month until the count is right
+                tell_once(f"split {sym} {ny_day(now):%Y-%m}", f"{sym} split {ratio:g} for 1 but the paper account still shows the old "
+                          "share count. The bot won't trade it, except to sell on very bad news. Ask Alpaca support to apply the split")
         for o in sorted(orders, key=lambda o: o.submitted_at):  # oldest first, so the latest news sale wins
             st = getattr(o.status, "value", o.status)
             ours = (o.client_order_id or "").startswith(("bot-", "news-", "rebound-", "park-"))
             if st in ("canceled", "rejected", "expired"):
-                if ours and o.submitted_at >= recent_fail:
-                    problems.append(f"{getattr(o.side, 'value', o.side)} {o.symbol} was {st} by the broker")
+                if ours and o.submitted_at >= recent_fail:  # day orders expire hours after they were sent
+                    part = f" after filling {float(o.filled_qty):g} shares" if float(o.filled_qty or 0) > 0 else ""
+                    tell_once(f"order {o.client_order_id}", f"{getattr(o.side, 'value', o.side)} {o.symbol} was {st} by the broker{part}")
                 continue
             side = getattr(o.side, "value", o.side)
             if st not in ("filled", "replaced", "done_for_day"):  # still working: don't order on top of it
@@ -541,9 +651,13 @@ def main():
                 done_today.add((norm(o.symbol), side))
             if (side == "sell" and (o.client_order_id or "").startswith("news-") and o.filled_avg_price
                     and o.filled_at and o.filled_at >= now - timedelta(days=cfg["reentry_days"])):
-                news_sold[norm(o.symbol)] = float(o.filled_avg_price)
+                sold_at = float(o.filled_avg_price)
+                for day, ratio in splits.get(norm(o.symbol), []):
+                    if day > ny_day(o.filled_at):  # compare the rebound in today's shares
+                        sold_at /= ratio
+                news_sold[norm(o.symbol)] = sold_at
 
-    news = NewsScorer(cfg["news_lookback_days"])
+    news = NewsScorer(cfg["news_lookback_days"], since=last_session_close(client, now) if client and market_open else None)
     trades = []  # (side, symbol, amount, reason, is_crypto)
     start_cash, window, all_prices, ref_close = cash, True, {}, {}  # for the independent risk check
 
@@ -574,6 +688,7 @@ def main():
                 if ok is None:
                     unknown.append(sym)
         if window:
+            unknown += split_gap
             try:
                 unknown += ranking_conflicts(closes, rank, cfg["momentum_lookback_days"], as_of)
             except Exception as e:
@@ -581,7 +696,9 @@ def main():
         if window and unknown:
             # One bad Yahoo response must not swap whole positions; a later run will have the data.
             window = False
-            print(f"::warning::Rebalancing paused this run, data missing or in conflict for {', '.join(unknown)}")
+            # A dead ticker would otherwise pause every run and cancel the year's rebalance in silence.
+            tell_once(f"paused {today:%Y-%m} {', '.join(sorted(unknown))}",
+                      f"Rebalancing paused this run, data missing or in conflict for {', '.join(unknown)}")
         print(f"\nMomentum ranking as of {as_of:%B %Y} ({cfg['momentum_lookback_days']} trading days to the end of the month before):")
         for i, (sym, r) in enumerate(rank.items(), 1):
             tag = "TARGET" if sym in targets else ""
@@ -597,6 +714,8 @@ def main():
         need = [s for s in set(targets) | {s for s in [*held, *news_sold] if s in cfg['universe']}]
         prices = latest_prices(need, [])
         all_prices.update(prices)
+        # Size the other stocks from what a stale holding is really worth, not from the wrong share count.
+        equity += sum(held[s] * prices.get(s, 0.0) * (ratio - 1) for s, ratio in frozen.items() if s in cfg["universe"])
         ref_close.update({s: float(closes[s].dropna().iloc[-1]) for s in need if s in closes and closes[s].notna().any()})
 
         def buy_check(sym):
@@ -605,15 +724,34 @@ def main():
 
         print("\nStock checks:")
         # `window` is off when data is missing, but parked money only moves on the calendar's say-so.
-        parking = plan_parking(fund_shares, idle, held, fund_price, cash, cfg, window) if window or not in_month else []
+        parking = plan_parking(fund_shares, idle, held, fund_price, cash, cfg, window) if (window or not in_month) and fund not in frozen else []
         for side, sym, amt, why in parking:
             trades.append((side, sym, amt, why, False))
             cash += (amt if side == "sell" else -amt) * fund_price
         for side, sym, amt, why in plan_stocks(targets, set(cfg["universe"]), held, prices, cash, cfg,
                                                buy_check, lambda s: news.score(s)[0], news_sold, equity,
-                                               rebalance_window=window):
+                                               rebalance_window=window, frozen=frozen, has_fallen=lambda s: price_has_fallen(
+                                                   prices.get(s), list(closes[s].dropna().iloc[-5:]) if s in closes else [], cfg)):
             trades.append((side, sym, amt, why, False))
             cash += (amt if side == "sell" else -amt) * prices.get(sym, 0)
+
+        def review():
+            """In the first days after a rebalance month, report once what it left undone."""
+            if in_month or not client or today.day > 12 or (today.year - as_of.year) * 12 + today.month - as_of.month != 1:
+                return
+            if unknown and today.day < 8:  # give a bad Yahoo response a few days to clear
+                return
+            idx = closes.index.tz_localize(None) if closes.index.tz is not None else closes.index
+            then = closes[idx < pd.Timestamp(today.replace(day=1))].iloc[-1].dropna().to_dict()  # January moves don't count
+            size = stock_dollars(cfg, equity + sum(q * (then[s] - prices[s]) for s, q in held.items() if s in then and s in prices))
+            news_sales = {norm(o.symbol) for o in orders if (o.client_order_id or "").startswith("news-")
+                          and float(o.filled_qty or 0) > 0 and o.submitted_at >= since}
+            misses = rebalance_misses(targets, cfg["universe"], held, then, size, news_sales)
+            if misses:
+                tell_once(f"rebalance {as_of:%Y-%m}", f"the {as_of:%B %Y} rebalance ended incomplete: {', '.join(misses)}"
+                          + (f" (no data for {', '.join(unknown)})" if unknown else "") + ". The bot holds until the next one")
+            else:
+                print(f"The {as_of:%B %Y} rebalance finished as planned.")
     else:
         print("Stock market closed: skipping stocks this run.")
 
@@ -635,6 +773,8 @@ def main():
         for side, sym, amt, why in plan_crypto(ctable, held, cprices, cash, cfg, lambda s: news.score(s)[0], news_sold):
             trades.append((side, sym, amt, why, True))
 
+    if failed := getattr(news, "failed", None):
+        problems.append(f"news could not be read for {len(failed)} stock(s), so a bad-news sale could be missed")
     if any(lines for _, lines in news.cache.values()):
         print("\nNews behind the scores (stocks and crypto):")
     for sym, (score, lines) in news.cache.items():
@@ -644,6 +784,11 @@ def main():
                 print(f"     {line[:110]}")
 
     def finish():
+        if review:  # after the orders, so it can't affect one
+            try:
+                review()
+            except Exception as e:
+                problems.append(f"rebalance review failed ({type(e).__name__})")
         if problems:  # fail the run so GitHub emails
             sys.exit("Problems this run: " + "; ".join(problems))
 

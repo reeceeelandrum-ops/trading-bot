@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 bot.log
 last_trade.json
+alerts.json
 .DS_Store
 .tools/
 mac-schedule.plist.disabled

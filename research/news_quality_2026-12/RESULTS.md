@@ -16,3 +16,13 @@
   articles, so unusual wording can be missed. Counts moved slightly after the last wording fixes.
 
 Reproduce the new scorer's event study with `news_backtest.py` (delete `.cache/news` first for fresh headlines).
+
+## Correction, later on 2026-12-27
+An attack on this scorer with 183 deliberately hard invented headlines showed the results above were too generous.
+- It "sold" on 18 of 21 harmless sets (mostly somebody else's disaster) and missed 24 of 37 real-disaster sets. "5 of 5" was on headlines I wrote.
+- "No real disaster happened to these stocks in the data" is wrong: the cache holds an NVDA one (CEO resignation, federal probes, delayed 10-Q), scored no lower than -2.
+- Fixed: the company must be the subject or target of the severe phrase; minor topics alone stop at -3. Same sets now: 0 of 23 harmless sold, 10 of 38 disasters missed
+  (mostly hacks, recalls and product scandals). These sets were used while tuning, so that is a best case.
+- 24 fresh headlines, written by the same author and tried once before any change: 12 of 12 disasters flagged, 3 of 12 harmless ones misread (then fixed).
+- Real headlines (10,540): 1 severe hit, no stock near -4. So the disaster rule has still never been proven on a real event.
+- New second opinion: a news sale also needs the price 5% below its highest close of the last 5 sessions. The 5% is a judgement, not a tested value.

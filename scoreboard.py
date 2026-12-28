@@ -88,16 +88,18 @@ def build() -> dict:
     closes = b.close.unstack(0)
     closes.index = closes.index.tz_convert(NY).date
     leaders = {k.replace("-", "."): v for k, v in LEADERS.items()}  # Alpaca writes BRK.B, Yahoo BRK-B
-    core = [s for s in syms if s not in SHADOW and s not in leaders]
+    core = [s for s in syms if s in {*uni, 'SPY', 'SPMO'} or s in {o.symbol for o in fills}]
     if gone := [s for s in core if s not in closes or closes[s].isna().any()]:
         raise RuntimeError(f"missing closes: {gone}")
     closes = closes.reindex(columns=syms).ffill()  # an untraded stock that stops trading keeps its last price
     y = yf.download([s.replace(".", "-") for s in syms], start=START.isoformat(), actions=True, auto_adjust=False, progress=False, threads=False)
     y.index = [d.date() for d in y.index]
     y = y.rename(columns=lambda c: c.replace("-", ".") if c in LEADERS else c, level=1)
-    splits = y["Stock Splits"].reindex(closes.index).fillna(0.0)
+    if gone := [s for s in core if s not in y["Close"] or y["Close"][s].isna().all()]:
+        raise RuntimeError(f"no dividend data: {gone}")
+    splits = y["Stock Splits"].reindex(index=closes.index, columns=syms).fillna(0.0)
     later = splits.where(splits > 0, 1.0)[::-1].cumprod()[::-1].shift(-1).fillna(1.0)  # Yahoo restates dividends for later splits
-    divs = y["Dividends"].reindex(closes.index).fillna(0.0) * later
+    divs = y["Dividends"].reindex(index=closes.index, columns=syms).fillna(0.0) * later
 
     bench = sorted({*uni, "SPY", "SPMO"})
     flows = {k: [] for k in NAMES}

@@ -20,11 +20,13 @@ from signals import classify, combine, is_about
 
 
 def last_close(now: datetime) -> datetime:
-    """4 PM New York on the latest weekday whose close has passed (a holiday only makes the window shorter by a day)."""
-    t = now.astimezone(NY).replace(hour=16, minute=0, second=0, microsecond=0)
-    while t > now or t.weekday() > 4:
-        t -= timedelta(days=1)
-    return t
+    """The latest market close, from Alpaca's calendar (knows holidays and early closes)."""
+    from alpaca.trading.requests import GetCalendarRequest
+
+    from bot import get_trading_client
+    days = get_trading_client().get_calendar(GetCalendarRequest(start=(now - timedelta(days=10)).date(), end=now.astimezone(NY).date()))
+    closes = [d.close if d.close.tzinfo else d.close.replace(tzinfo=NY) for d in days]
+    return max(c for c in closes if c <= now)
 
 
 def key(headline: str) -> frozenset:

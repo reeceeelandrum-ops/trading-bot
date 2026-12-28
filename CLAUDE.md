@@ -161,6 +161,10 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   small price-target trims and repeated law-firm adverts; 9 separate needless sales in 7 months. I had fixed misreads one at a time for five weeks
   without reading a whole sample. When a second misread turns up, read 100. Rebuilt (`signals.classify`, `combine`): a topic counts once, only severe
   news counts twice, the headline must name the company. Every new stock in the universe needs an entry in `signals.COMPANY` (test in `NewsScorerRebuild`).
+- **2026-12-27 — I graded my own homework.** I said the rebuilt news scorer caught disasters "5 of 5", using five I wrote myself. A helper told to break it did so within minutes:
+  it sold on other companies' disasters and missed a fleet grounding. The tests had passed. Have a separate attacker try new inputs before calling a guard safe.
+- **2026-12-27 — I promised an email I hadn't seen arrive.** I said GitHub would email about filings; keeper-started runs belong to `github-actions[bot]`, so it may not. I also blamed the
+  Mac's battery for a stuck timer; launchd was holding back interval timers, and calendar times are the fix being tried. Call an alert working only after it has arrived.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
@@ -169,13 +173,19 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
 - A rebalance pauses if Yahoo's and Alpaca's 6-month returns differ by over 5 points for any stock (`ranking_conflicts`).
 - A bot order the broker rejected, expired or canceled fails the next run once, so GitHub emails; the bot then retries.
 - Library versions are pinned in `requirements.txt`. Yahoo changes can break an old `yfinance`: update it, run the tests, dry-run, then push.
-- Known gap: Alpaca forum replies say paper accounts ignore stock splits. After a split of a held stock, check share counts by hand before a rebalance month.
+- A bad-news sell also needs the price `news_sell_min_drop_pct` (5) below its highest close of the last 5 sessions (`price_has_fallen`); a missing price or an ignored split
+  doesn't block it. The 5 is a judgement, untested: no news sale has ever happened. If news can't be read, the run fails (= alert) and rebounds wait.
+- Paper accounts ignore stock splits (Alpaca staff forum replies). `stale_after_split` spots it: the bot then won't trim, top up or buy back that stock, still sells it on
+  very bad news, and alerts monthly until support fixes the count. Not detected: spin-offs, mergers, renames, stock dividends.
+- `rebalance_misses` reports on January 1-12 what December left undone. A stock with missing data that pauses the rebalance is alerted once a month.
+- `alerts.json` (GitHub cache) remembers which alerts were sent. If it is lost, alerts repeat; they never go silent.
 
 ## Monitoring
 - `scoreboard.py` (run by `obsidian_sync.py`, daily): the bot vs SPY, an equal split of its list and SPMO, same dollars at the same minutes.
   The pass marks in it were fixed on 2026-12-28 and are judged on 2027-12-01. Never loosen them after seeing results.
 - `watchdog.py` (Mac, weekdays 7:35, 9:35, 11:35 PT): alerts and runs `kick.sh` if the bot hasn't run. Useless while the Mac sleeps.
-- `early_news.py --cloud` (GitHub, after every bot run): fails the run, so GitHub emails, only if a held company files a bankruptcy, unreliable-accounts or
+- A failed bot run opens a GitHub issue mentioning the owner (last step of `trading-bot.yml`), or comments on the open one: GitHub's own failure emails may not reach the owner for keeper-started runs.
+- `early_news.py --cloud` (GitHub, after every bot run, looks back 4 days): opens one issue per filing, only if a held company files a bankruptcy, unreliable-accounts or
   cyberattack 8-K. It runs after trading and can't affect it.
 - `office_page.py` + `office_template.html`: the private "corner office" dashboard page, written to `dashboard_data/` (gitignored: it shows balances).
 - `scoreboard.LEADERS` (Berkshire, GVIP, GURU, NANC, GOP, ARKK): copying famous investors, tracked from 2026-12-24 and never traded. Copying was rejected in #11 and #12.
