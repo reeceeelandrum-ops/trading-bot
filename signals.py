@@ -33,12 +33,15 @@ def earnings_check(symbol: str, blackout_days: int) -> tuple[bool, str]:
 
 # ---------- company figures ----------
 
-def company_check(symbol: str, require_profitable: bool, min_revenue_growth_pct: float) -> tuple[bool, str]:
+def company_check(symbol: str, require_profitable: bool, min_revenue_growth_pct: float) -> tuple[bool | None, str]:
+    """(passes, note). None means the data could not be read, which is neither a pass nor a fail."""
     try:
-        info = yf.Ticker(symbol).info
+        info = yf.Ticker(symbol).info or {}
     except Exception:
-        return True, "company data unknown"
+        return None, "company data unavailable"
     margin, growth = info.get("profitMargins"), info.get("revenueGrowth")
+    if margin is None and growth is None:
+        return None, "company data unavailable"
     notes = []
     if margin is None:
         notes.append("margin unknown")
@@ -93,6 +96,15 @@ def is_broker_note(symbol: str, headline: str) -> bool:
     return any(n in who for n in BROKER_NAMES[symbol]) and not any(n in rest for n in BROKER_NAMES[symbol])
 
 
+# Other companies whose names contain ours, so their news gets tagged with our ticker.
+LOOKALIKES = {"MRK": ["merck kgaa"]}  # Merck KGaA is a separate German company (2026-12-22)
+
+
+def is_lookalike(symbol: str, headline: str) -> bool:
+    """True when the headline names a different company that shares `symbol`'s company name."""
+    return any(n in headline.lower() for n in LOOKALIKES.get(symbol, []))
+
+
 def headline_score(headline: str) -> int:
     """-1, 0, or +1 per headline: negative words, positive words, and price-target moves."""
     h = headline.lower()
@@ -127,7 +139,8 @@ class NewsScorer:
             except Exception:
                 return None, []
             # Only count stories mainly about this company, not roundups naming many tickers.
-            items = [n for n in items if len(n.symbols) <= 3 and not is_broker_note(symbol, n.headline)]
+            items = [n for n in items if len(n.symbols) <= 3 and not is_broker_note(symbol, n.headline)
+                     and not is_lookalike(symbol, n.headline)]
             scored = [(headline_score(n.headline), n.headline) for n in items]
             total = sum(s for s, _ in scored)
             self.cache[symbol] = (total, [f"{s:+d} {h}" for s, h in scored if s])

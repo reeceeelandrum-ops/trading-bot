@@ -6,6 +6,10 @@ name: Session keeper
 # session is already covered or over.
 on:
   schedule:
+    # Measured 2026-12-14 to 12-25: GitHub delivers these 6-9 hours late (once 21), so the first two
+    # are set far ahead of the open. A start that comes too early waits for the open.
+    - cron: "17 3 * * 1-5"
+    - cron: "17 5 * * 1-5"
     - cron: "11 11 * * 1-5"
     - cron: "37 12 * * 1-5"
     - cron: "13 14 * * 1-5"

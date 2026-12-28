@@ -1,4 +1,4 @@
-yfinance
-pandas
-alpaca-py
-python-dotenv
+yfinance>=1.8
+pandas>=3,<4
+alpaca-py>=0.45,<1
+python-dotenv>=1,<2

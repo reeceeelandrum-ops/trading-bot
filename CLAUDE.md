@@ -57,6 +57,11 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   Treat the strategy as unproven until out-of-sample (live paper) data says otherwise.
 - 2026-11-19: early-event scanner added as a **logging-only** experiment (`scanner_eval.py`); it has no
   influence on trades until it beats SPY on ≥30 graded predictions and passes a backtest + the user's OK.
+- 2026-12-27 random-pick test (`backtest_randompick.py`): the live rule beat 65% (2016+) and 72% (2019+) of 1,000 random 15-stock picks from
+  the same universe; averaged over all 12 anchor months, only 60% and 50%. That is what luck looks like: no demonstrated stock-picking skill.
+  Two researched replacements (risk-adjusted 12-1; low-volatility then 12-1) were not reliably better. Not adopted.
+- 2026-12-27 early-news study (`research/early_news_2026-12/`): SEC 8-Ks beat the bot's news feed by ~30 min on earnings, but the move is
+  over by the next open, or within a minute in session. `early_news.py` alerts and logs only; `bot.py` must never read it.
 
 ## Lessons from my own mistakes (keep adding)
 - **2026-11-19 — churned on day one.** Changed the rules (5 → 10 positions) hours after the first buys,
@@ -119,11 +124,7 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   fired, so it never ran (GitHub fired the bot's own cron once, before the open). The bot ran in-session only twice, both from the Mac
   (10:31 and 15:02 ET); no trade missed. The only test before go-live was a manual weekend dispatch, which never exercised the cron
   start. A fix for an unreliable trigger must not start from that same trigger: test the real start path before relying on it.
-- **2026-12-15 — "never fired" was really "fired about 20 hours late".** Yesterday I wrote that none of the session keeper's 5 cron starts
-  fired; this morning's plan then said "a cron start fired at 08:34 UTC". The first cron is 11:11 UTC, so the 08:34 and 10:18 starts
-  can only be Monday's; all five fit Monday's times 20–22 h late. Today's full coverage (14 keeper runs, 09:32–15:55 ET) was therefore
-  luck. A start landing between the close and midnight New York time just stops, and Monday has no Sunday cron to arrive late.
-  Compare each run's start time with its cron time before saying a schedule worked or failed. Fix proposed to the user, not applied.
+- **2026-12-15 — "never fired" was really "fired about 20 hours late".** Yesterday I wrote that none of the session keeper's 5 cron starts fired; this morning's plan then said "a cron start fired at 08:34 UTC". The first cron is 11:11 UTC, so the 08:34 and 10:18 starts can only be Monday's; all five fit Monday's times 20–22 h late. Today's full coverage (14 keeper runs, 09:32–15:55 ET) was therefore luck. A start landing between the close and midnight New York time just stops, and Monday has no Sunday cron to arrive late. Compare each run's start time with its cron time before saying a schedule worked or failed. Fixed 2026-12-27: starts added at 03:17 and 05:17 UTC, since delays are typically 6–9 h. A ~21 h delay still misses the open.
 - **2026-12-19 — a lesson and its test sat uncommitted for a week.** The 2026-12-12 lesson (backtest anchor month) and its
   `RebalanceAnchor` test were written to `CLAUDE.md` and `tests/test_rules.py` but never committed, while later lessons were. So GitHub
   never ran that test before trading. Found from `git status` during the Dec 19 weekly review. A lesson isn't recorded until it is committed:
@@ -133,27 +134,21 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   after the close; it was still waiting to try again hours later and no alert had fired. With the keeper's first start 9 h late (20:11 UTC),
   the bot had no run from 10:58 to 15:12 ET; no trade was missed. Describe a retry by when it actually fires, not by its sleep value, and give
   a trigger a deadline (stop at the close). Fix proposed to the user, not applied.
-- **2026-12-22 — the news scorer counts a different company with a similar name.** Both of MRK's scored headlines today (+1 and −1) were about
-  Merck KGaA, a separate German company. They cancelled out, so no trade effect, but the Dec 5 fix (`is_broker_note`) only covers JPM and GS
-  broker notes, so real bad news at Merck KGaA would push MRK toward the −4 sell. After fixing one wrong-company case, look for the others.
-  `test_merck_kgaa_is_not_merck` records it as an expected failure (a plain failing test would block trading); remove that marker in the
-  same commit as the fix, or the suite fails. Fix proposed to the user, not applied.
-- **2026-12-23 — the scanner grader trusts Yahoo to have every trading day.** Yahoo returned no Dec 22 row for any symbol I tried, though it had
-  one last night. `scanner_eval.grade` counts sessions from Yahoo's rows, so a missing day makes it exit a day late, or enter a day late if the
-  gap is the entry day, with no warning. Nothing has been graded yet, so no result is wrong, but both open predictions' data can be affected.
-  Compare price data with the Alpaca calendar before counting days. `test_grade_refuses_a_missing_session` records it as an expected failure
-  (remove that marker in the same commit as the fix). Fix proposed to the user, not applied.
+- **2026-12-22 — the news scorer counts a different company with a similar name.** Both of MRK's scored headlines today (+1 and −1) were about Merck KGaA, a separate German company. They cancelled out, so no trade effect, but the Dec 5 fix (`is_broker_note`) only covers JPM and GS broker notes, so real bad news at Merck KGaA would push MRK toward the −4 sell. After fixing one wrong-company case, look for the others. `test_merck_kgaa_is_not_merck` records it as an expected failure (a plain failing test would block trading); remove that marker in the same commit as the fix, or the suite fails. Fixed 2026-12-27: `signals.LOOKALIKES` (add other same-name companies there).
+- **2026-12-23 — the scanner grader trusts Yahoo to have every trading day.** Yahoo returned no Dec 22 row for any symbol I tried, though it had one last night. `scanner_eval.grade` counts sessions from Yahoo's rows, so a missing day makes it exit a day late, or enter a day late if the gap is the entry day, with no warning. Nothing has been graded yet, so no result is wrong, but both open predictions' data can be affected. Compare price data with the Alpaca calendar before counting days. `test_grade_refuses_a_missing_session` records it as an expected failure (remove that marker in the same commit as the fix). Fixed 2026-12-27: `grade` counts sessions from the NYSE calendar and refuses to grade across a gap.
 - **2026-12-24 — "committed" isn't "running on GitHub".** The Dec 19 lesson says a lesson isn't recorded until it is committed, because GitHub never
   ran the uncommitted `RebalanceAnchor` test. I then committed that test (Dec 21) but it was never pushed, so GitHub still runs 37 tests and this
   Mac 40. All three missing ones (`RebalanceAnchor`, Merck KGaA, missing session) sit in 3 unpushed commits. No trade effect. A test protects
   trading only once it is on `origin/main`: check `git status -sb` for "ahead", and compare the test count in the latest run log with the local one.
   Pushing needs the user's OK.
-- **2026-12-26 — the crypto budget is not actually set aside.** `stock_dollars` subtracts the $2,000 crypto budget when sizing, but stock buys may spend
-  cash down to `min_cash` (0 since Dec 5), and holdings inside the 80–125% band aren't trimmed, so a rebalance can leave no cash for the coins and
-  the buy is "skipped". In `backtest_cryptobudget.py` the live $1,000 rule wanted a coin but lacked the cash on 1,670 coin-days (2016+). No live effect
-  yet: both coins are in downtrends and cash is above $2,000. My first run also showed 0 crypto trades at $1,000, and that zero is what exposed it:
-  check the trade count of every backtest row before reading its return. `test_stock_buys_leave_the_crypto_budget` records it as an expected
-  failure (remove that marker in the same commit as the fix). Fix proposed to the user, not applied.
+- **2026-12-26 — the crypto budget is not actually set aside.** `stock_dollars` subtracts the $2,000 crypto budget when sizing, but stock buys may spend cash down to `min_cash` (0 since Dec 5), and holdings inside the 80–125% band aren't trimmed, so a rebalance can leave no cash for the coins and the buy is "skipped". In `backtest_cryptobudget.py` the live $1,000 rule wanted a coin but lacked the cash on 1,670 coin-days (2016+). No live effect yet: both coins are in downtrends and cash is above $2,000. My first run also showed 0 crypto trades at $1,000, and that zero is what exposed it: check the trade count of every backtest row before reading its return. `test_stock_buys_leave_the_crypto_budget` records it as an expected failure (remove that marker in the same commit as the fix). Fixed 2026-12-27: stock buys leave the unspent crypto budget alone.
+- **2026-12-27 — the safety check could block the emergency exit.** `risk_check` (Dec 12) vetoed a very-bad-news sell when the stock had crashed 25%+
+  or had no price, the very cases it exists for, and a holding that dropped out of the live targets lost its news sell altogether. An
+  adversarial bug hunt found seven such faults (also: one bad Yahoo response swapping whole positions in December, crypto data errors
+  cancelling stock orders, rebounds while news is still bad, buys funded by sales that failed, doubled open orders). None had fired live.
+  My tests covered single functions, not whole runs: `tests/test_full_run.py` now drives `bot.main()` against a fake broker. For every guard, test what it must let through.
+- **2026-12-27 — I compared the bot with SPY from different starting prices.** I priced SPY at the Nov 19 close (715.87) though the bot bought
+  around 13:07 ET, with SPY near 721–722, so I overstated the bot's lag: about $1,260, not $2,090. Benchmark each buy from the minute it filled.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 

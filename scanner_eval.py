@@ -19,15 +19,35 @@ COLUMNS = ["id", "discovered_at_utc", "asset", "direction", "stage", "score", "h
            "asset_return", "spy_return", "excess_in_direction", "graded_at_utc"]
 
 
+def nyse_sessions(start, end) -> pd.DatetimeIndex:
+    """NYSE trading days from the exchange's regular holiday rules (no unscheduled closures)."""
+    from pandas.tseries.holiday import (AbstractHolidayCalendar, GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr,
+                                        USMemorialDay, USPresidentsDay, USThanksgivingDay, nearest_workday,
+                                        sunday_to_monday)
+
+    class NYSE(AbstractHolidayCalendar):
+        rules = [Holiday("New Year", month=1, day=1, observance=sunday_to_monday), USMartinLutherKingJr, USPresidentsDay,
+                 GoodFriday, USMemorialDay, Holiday("Juneteenth", month=6, day=19, observance=nearest_workday),
+                 Holiday("Independence", month=7, day=4, observance=nearest_workday), USLaborDay, USThanksgivingDay,
+                 Holiday("Christmas", month=12, day=25, observance=nearest_workday)]
+
+    return pd.bdate_range(start, end).difference(NYSE().holidays(start, end))
+
+
 def grade(discovered: pd.Timestamp, horizon: int, direction: str,
           asset_open: pd.Series, asset_close: pd.Series,
-          spy_open: pd.Series, spy_close: pd.Series):
+          spy_open: pd.Series, spy_close: pd.Series, calendar=None):
     """Return (asset_return, spy_return, excess_in_direction) or None if the horizon hasn't ended.
     Series are daily, indexed by session date (tz-naive). A session counts only if its date is
-    after the discovery date (discoveries during or after a session enter at the next open)."""
-    sessions = [d for d in asset_close.dropna().index if d.date() > discovered.date()]
-    sessions = [d for d in sessions if d in spy_close.index]
-    if len(sessions) < horizon:
+    after the discovery date (discoveries during or after a session enter at the next open).
+    Sessions are counted from the exchange calendar, not from the price rows: Yahoo sometimes
+    drops a trading day (2026-12-22), which would silently shift the window. Any gap returns None."""
+    first = pd.Timestamp(discovered.date()) + pd.Timedelta(days=1)
+    if calendar is None:
+        calendar = nyse_sessions(first, first + pd.Timedelta(days=horizon * 2 + 15))
+    sessions = [d for d in calendar if d >= first][:horizon]
+    have = set(asset_close.dropna().index) & set(spy_close.dropna().index)
+    if len(sessions) < horizon or any(d not in have for d in sessions):
         return None
     start, end = sessions[0], sessions[horizon - 1]
     a = asset_close[end] / asset_open[start] - 1

@@ -93,7 +93,7 @@ class Sizing(unittest.TestCase):
         self.assertEqual(summary(plan(["A"], {"A"}, {"A": 100}, {"A": 100.0}, 1e5, cfg(), OK, NEWS0, {})), [("sell", "A", 30)])
 
     def test_trim_proceeds_fund_buys(self):
-        t = plan(["A", "B"], {"A", "B"}, {"A": 140}, {"A": 100.0, "B": 100.0}, 20_000, cfg(), OK, NEWS0, {})
+        t = plan(["A", "B"], {"A", "B"}, {"A": 140}, {"A": 100.0, "B": 100.0}, 20_000, cfg(crypto={"dollars": 0, "symbols": []}), OK, NEWS0, {})
         self.assertIn(("buy", "B", 70), summary(t))
 
     def test_dry_run_unlimited_cash_does_not_crash(self):
@@ -194,7 +194,6 @@ class Scanner(unittest.TestCase):
         self.assertAlmostEqual(x_down, -(a - s))
         self.assertIsNone(grade(found, 6, "up", a_open, a_close, s_open, s_close))  # horizon not reached
 
-    @unittest.expectedFailure  # known bug, fix not approved yet; REMOVE this line in the same commit as the fix
     def test_grade_refuses_a_missing_session(self):
         """2026-12-23: Yahoo had no row for Dec 22 (a trading day), which silently shifts the graded window."""
         from scanner_eval import grade
@@ -225,7 +224,6 @@ class NewsAttribution(unittest.TestCase):
         self.assertEqual(headline_score("Visa Reports Holiday Fraud Prevention Data"), 0)
         self.assertEqual(headline_score("Company faces securities fraud lawsuit"), -1)
 
-    @unittest.expectedFailure  # known bug, fix not approved yet; REMOVE this line in the same commit as the fix
     def test_merck_kgaa_is_not_merck(self):
         """2026-12-22: Merck KGaA (a separate German company) headlines counted toward MRK's score."""
         from types import SimpleNamespace as NS
@@ -234,6 +232,9 @@ class NewsAttribution(unittest.TestCase):
         item = NS(symbols=["MRK"], headline="Jefferies Downgrades Merck KGaA to 'Hold'")
         s.client = NS(get_news=lambda request: NS(data={"news": [item]}))
         self.assertEqual(s.score("MRK")[0], 0)
+        # News about the real Merck still counts.
+        item.headline, s.cache = "Jefferies Downgrades Merck & Co. to 'Hold'", {}
+        self.assertEqual(s.score("MRK")[0], -1)
 
 
 class BacktestDataTest(unittest.TestCase):
@@ -260,7 +261,6 @@ class NoCashFloor(unittest.TestCase):
         c = cfg(min_cash=0, stock_dollars="auto", max_positions=15)
         self.assertAlmostEqual(stock_dollars(c, 87_000.0), (87_000.0 - 2_000.0) / 15)
 
-    @unittest.expectedFailure  # known bug, fix not approved yet; REMOVE this line in the same commit as the fix
     def test_stock_buys_leave_the_crypto_budget(self):
         """2026-12-26: sizing sets the crypto budget aside, but buys may still spend it. A and B sit 10% over
         target (inside the 125% trim band), so buying C at full size uses the $2,000 meant for the coins."""

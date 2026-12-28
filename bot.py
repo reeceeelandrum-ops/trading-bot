@@ -129,6 +129,13 @@ def momentum_ranking(closes: pd.DataFrame, lookback: int, as_of: date) -> pd.Ser
     return ((end / start - 1) * 100).dropna().sort_values(ascending=False)
 
 
+def ranking_gaps(closes: pd.DataFrame, lookback: int, as_of: date) -> list[str]:
+    """Symbols momentum_ranking would silently drop because a price is missing at either end."""
+    idx = closes.index.tz_localize(None) if closes.index.tz is not None else closes.index
+    hist = closes[idx < pd.Timestamp(as_of.replace(day=1))]
+    return [s for s in closes.columns if pd.isna(hist[s].iloc[-1]) or pd.isna(hist[s].iloc[-1 - lookback])]
+
+
 def crypto_daily_closes(symbols: list[str], days: int) -> pd.DataFrame:
     """Completed daily (UTC) closes for crypto pairs, one column per symbol."""
     from alpaca.data.historical.crypto import CryptoHistoricalDataClient
@@ -188,6 +195,8 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
     The very-bad-news sell and the rebound buy-back still work at any time."""
     trades = []
     dollars = stock_dollars(cfg, equity)
+    # Sizing sets the crypto budget aside, so stock buys must leave it too (2026-12-26 lesson).
+    reserve = cfg["crypto"]["dollars"] * sum(held.get(norm(s), 0) <= 0 for s in cfg["crypto"]["symbols"])
 
     def shares_for(price, have=0.0):
         """Whole shares to bring a position up to about `dollars` worth."""
@@ -196,13 +205,14 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
     bot_held = {s for s, q in held.items() if q > 0 and s in universe}
 
     for sym in sorted(bot_held):
-        if sym not in targets:
-            trades.append(("sell", sym, held[sym], "no longer a top-momentum stock this month"))
-            continue
         score = news_score(sym)
-        if score is not None and score <= cfg["news_sell_score"]:
+        if score is not None and score <= cfg["news_sell_score"]:  # first: it applies to every holding, any time
             trades.append(("sell", sym, held[sym], f"bad news, score {score:+d}"))
             continue
+        if sym not in targets:
+            if rebalance_window:
+                trades.append(("sell", sym, held[sym], "no longer a top-momentum stock this month"))
+            continue  # otherwise hold it until the next rebalance
         price = prices.get(sym)
         if rebalance_window and price and held[sym] * price > dollars * 1.25:  # grown well past its share: trim
             extra = int(held[sym]) - int(dollars // price)
@@ -212,11 +222,10 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
     # Sales go out before buys in the same run, so count their proceeds as available cash.
     cash += sum(q * prices.get(s, 0.0) for side, s, q, _ in trades if side == "sell")
 
-    for sym in targets:
+    # Between rebalances the only buys are rebounds of stocks the bot itself sold on news.
+    for sym in targets if rebalance_window else [s for s in news_sold if s in universe]:
         if sym in selling:
             continue
-        if not rebalance_window and sym not in news_sold:
-            continue  # hold until the next rebalance; only rebound buy-backs happen in between
         price = prices.get(sym)
         if price is None:
             print(f"  {sym}: skipped, no current price")
@@ -230,16 +239,20 @@ def plan_stocks(targets: list[str], universe: set[str], held: dict[str, float], 
                 print(f"  {sym}: skipped, one share (${price:,.2f}) is more than ${dollars:,} per stock")
             continue
         # Never let a buy take cash below the floor: shrink it to fit.
-        room = cash - cfg["min_cash"]
+        room = cash - cfg["min_cash"] - reserve
         if room != float("inf"):  # dry runs have no account, so cash is unlimited
             qty = min(qty, int(max(0.0, room) // price))
         if qty == 0:
-            print(f"  {sym}: skipped, buying would take cash below ${cfg['min_cash']:,}")
+            print(f"  {sym}: skipped, buying would take cash below ${cfg['min_cash'] + reserve:,}"
+                  f"{' (includes the unspent crypto budget)' if reserve else ''}")
             continue
         top_up = f"top-up from {have:g} shares; " if have else ""
         if sym in news_sold:
             sold_at = news_sold[sym]
-            if price >= sold_at * (1 + cfg["reentry_rebound_pct"] / 100):
+            score = news_score(sym)
+            if score is not None and score <= cfg["news_sell_score"]:
+                print(f"  {sym}: rebound skipped, news is still very bad (score {score:+d})")
+            elif price >= sold_at * (1 + cfg["reentry_rebound_pct"] / 100):
                 trades.append(("buy", sym, qty, f"rebound: {price:.2f} is {price/sold_at*100-100:+.1f}% above news-sale price {sold_at:.2f}"))
                 cash -= price * qty
             else:
@@ -324,6 +337,8 @@ def risk_check(trades: list[tuple], held: dict[str, float], prices: dict[str, fl
             reason = "zero or negative amount"
         elif side == "sell" and amt > held.get(s, 0.0) + 1e-9:
             reason = f"sell of {amt:g} is more than the {held.get(s, 0.0):g} held (would go short)"
+        elif not is_c and side == "sell" and why.startswith("bad news"):
+            pass  # an emergency exit of shares we hold: a crash or a missing price must not block it
         elif not price:
             reason = "no current price to value the order"
         elif value > equity * r["max_order_pct"] / 100:
@@ -413,7 +428,8 @@ def main():
     cryptos = cfg["crypto"]["symbols"]
 
     client, held, cash, market_open, equity = None, {}, float("inf"), True, 100_000.0
-    news_sold, done_today = {}, set()
+    news_sold, done_today, open_symbols, bot_order_open = {}, set(), set(), False
+    problems = []  # things that went wrong but shouldn't stop the rest of the run
     if not args.dry_run:
         client = get_trading_client()
         account, clock = retry(client.get_account), retry(client.get_clock)
@@ -433,11 +449,15 @@ def main():
             managed = set(cfg["universe"]) | {norm(s) for s in cfg["crypto"]["symbols"]}
             equity -= sum(float(p.market_value) for p in positions if norm(p.symbol) not in managed)
         midnight = now.astimezone(NY).replace(hour=0, minute=0, second=0, microsecond=0)
-        for o in retry(recent_orders, client, now - timedelta(days=cfg["reentry_days"] + 3)):
+        orders = retry(recent_orders, client, now - timedelta(days=cfg["reentry_days"] + 3))
+        for o in sorted(orders, key=lambda o: o.submitted_at):  # oldest first, so the latest news sale wins
             st = getattr(o.status, "value", o.status)
             if st in ("canceled", "rejected", "expired"):
                 continue
             side = getattr(o.side, "value", o.side)
+            if st not in ("filled", "replaced", "done_for_day"):  # still working: don't order on top of it
+                open_symbols.add(norm(o.symbol))
+                bot_order_open |= (o.client_order_id or "").startswith(("bot-", "news-", "rebound-"))
             if o.submitted_at >= midnight:
                 done_today.add((norm(o.symbol), side))
             if (side == "sell" and (o.client_order_id or "").startswith("news-") and o.filled_avg_price
@@ -461,6 +481,7 @@ def main():
         # failing stock gives its slot to the next one). Earnings and news are short-lived,
         # so they only delay a buy.
         targets, company_notes = [], {}
+        unknown = ranking_gaps(closes, cfg["momentum_lookback_days"], as_of)
         for sym in rank.index:
             if len(targets) >= cfg["max_positions"]:
                 break
@@ -470,11 +491,17 @@ def main():
                 company_notes[sym] = note
             else:
                 print(f"  {sym}: left out of targets, {note}")
+                if ok is None:
+                    unknown.append(sym)
+        if window and unknown:
+            # One bad Yahoo response must not swap whole positions; a later run will have the data.
+            window = False
+            print(f"::warning::Rebalancing paused this run, data missing for {', '.join(unknown)}")
         print(f"\nMomentum ranking as of {as_of:%B %Y} ({cfg['momentum_lookback_days']} trading days to the end of the month before):")
         for i, (sym, r) in enumerate(rank.items(), 1):
             tag = "TARGET" if sym in targets else ""
             print(f"  {i:2d}. {sym:6s} {r:+7.2f}%  {tag}{'  held' if held.get(sym, 0) > 0 else ''}")
-        need = [s for s in set(targets) | {s for s in held if s in cfg['universe']}]
+        need = [s for s in set(targets) | {s for s in [*held, *news_sold] if s in cfg['universe']}]
         prices = latest_prices(need, [])
         all_prices.update(prices)
         ref_close.update({s: float(closes[s].dropna().iloc[-1]) for s in need if s in closes and closes[s].notna().any()})
@@ -493,8 +520,14 @@ def main():
         print("Stock market closed: skipping stocks this run.")
 
     # ----- crypto -----
-    if cryptos:
-        ctable = trend_table(crypto_daily_closes(cryptos, cfg["long_window"] + 10), cfg["short_window"], cfg["long_window"])
+    try:
+        ctable = trend_table(retry(crypto_daily_closes, cryptos, cfg["long_window"] + 10),
+                             cfg["short_window"], cfg["long_window"]) if cryptos else None
+    except Exception as e:  # a crypto data problem must not cancel the stock orders
+        ctable = None
+        problems.append(f"crypto skipped, no trend data ({type(e).__name__})")
+        print(f"\n{problems[-1]}")
+    if ctable is not None:
         print(f"\nCrypto trend (daily SMA{cfg['short_window']} vs SMA{cfg['long_window']}, buffer ±{cfg['buffer_pct']}%):")
         for sym, r in ctable.iterrows():
             print(f"  {sym:8s} close {r.close:12,.2f}  gap {r.gap_pct:+6.2f}%{'  held' if held.get(norm(sym), 0) > 0 else ''}")
@@ -512,14 +545,30 @@ def main():
             for line in lines[:5]:
                 print(f"     {line[:110]}")
 
+    def finish():
+        if problems:  # fail the run so GitHub emails
+            sys.exit("Problems this run: " + "; ".join(problems))
+
     if not trades:
         print("\nNo trades needed this run.")
-        return
+        return finish()
     print("\nPlan:")
     for side, sym, amt, why, is_c in trades:
         amount = f"${amt:,.0f} of" if (is_c and side == "buy") else f"{amt:g}"
         print(f"  {side.upper():4s} {amount} {sym} ({why})")
-    trades, vetoed = risk_check(trades, held, all_prices, ref_close, start_cash, equity, cfg, window)
+    # Drop what can't be sent before counting cash, so buys never rely on a sale that won't happen.
+    ready = []
+    for t in trades:
+        s = norm(t[1])
+        if (s, t[0]) in done_today:
+            print(f"  {t[1]}: already placed a {t[0]} today, skipped")
+        elif s in open_symbols:
+            print(f"  {t[1]}: an earlier order is still open, skipped")
+        elif t[0] == "buy" and bot_order_open:
+            print(f"  {t[1]}: buy waits until the bot's earlier orders have filled")
+        else:
+            ready.append(t)
+    trades, vetoed = risk_check(ready, held, all_prices, ref_close, start_cash, equity, cfg, window)
     print(f"\nRisk check: {len(trades)} approved, {len(vetoed)} vetoed")
     for (side, sym, amt, _, _), why in vetoed:
         print(f"  VETO {side} {amt:g} {sym}: {why}")
@@ -528,18 +577,27 @@ def main():
         return
 
     trades.sort(key=lambda t: t[0] != "sell")  # sells first, so their cash funds the buys
+    if any(not t[4] for t in trades) and not retry(client.get_clock).is_open:
+        print("  The market closed during this run: stock orders not sent")
+        trades = [t for t in trades if t[4]]
+    room = start_cash  # grows only when a sell is really accepted
     for side, sym, amt, why, is_c in trades:
-        if (norm(sym), side) in done_today:
-            print(f"  {sym}: already placed a {side} today, skipped")
+        value = amt if (is_c and side == "buy") else amt * (all_prices.get(sym) or 0.0)
+        if side == "buy" and value > room + 0.01:
+            problems.append(f"{sym} buy skipped, a sale that was to fund it failed")
+            print(f"  {problems[-1]}")
             continue
         tag = "news" if why.startswith("bad news") else "rebound" if why.startswith("rebound") else "bot"
         try:
             o = place_order(client, sym, side, amt, tag, crypto=is_c)
             print(f"  Submitted {side} {sym}: status={getattr(o.status, 'value', o.status)}")
+            room += value if side == "sell" else -value
         except Exception as e:  # one failed order shouldn't stop the rest
             print(f"  FAILED {side} {sym}: {e}")
-    if vetoed:  # a veto means the planner and the risk check disagree: fail the run so GitHub emails
-        sys.exit(f"Risk check vetoed {len(vetoed)} order(s); see 'Risk check' above. Approved orders were placed.")
+            problems.append(f"{side} {sym} order failed")
+    if vetoed:  # a veto means the planner and the risk check disagree
+        problems.append(f"risk check vetoed {len(vetoed)} order(s)")
+    finish()
 
 
 if __name__ == "__main__":
