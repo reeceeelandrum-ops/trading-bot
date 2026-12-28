@@ -45,6 +45,7 @@ personal paths.
 ## Already tested — don't re-propose without new evidence
 SPY golden-cross and 200-day regime filters; 15–25% trailing stops; 12-month and 12-1 momentum
 (no better than 6-month); 5 vs 8 vs 10 vs 15 positions (10, then top-15 yearly from 2026-12-01); monthly vs quarterly vs yearly rebalancing (`backtest_longterm.py`); crypto 50/200 cross;
+post-earnings drift on 658 companies (nothing after costs); S&P 500 top-15 momentum (2026-12-27: better than random, but failed its pass rules);
 volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); bigger crypto budget ($2,500 / $5,000 per coin: gain all from 2017–2021). Details in the experiment log.
 
 ## Lessons from other AI trading agents (2026-11 research)
@@ -63,6 +64,9 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
 - 2026-12-27 random-pick test (`backtest_randompick.py`): the live rule beat 65% (2016+) and 72% (2019+) of 1,000 random 15-stock picks from
   the same universe; averaged over all 12 anchor months, only 60% and 50%. That is what luck looks like: no demonstrated stock-picking skill.
   Two researched replacements (risk-adjusted 12-1; low-volatility then 12-1) were not reliably better. Not adopted.
+- 2026-12-27 wider-list test (`research/upgrades_2026-12/`), the first without hindsight in the stock list: the bot's ranking applied to actual
+  S&P 500 members made +17.0%/yr (average of 4 anchors, 2016+) vs +11.6% for all members and +14.5% for SPY, but it trailed SPY before mid-2021
+  and leaned on a few huge winners. Today's-Dow universes flatter every older backtest here. `scoreboard.py` tracks it untraded; don't trade it before 2027-12-01.
 - 2026-12-27 early-news study (`research/early_news_2026-12/`): SEC 8-Ks beat the bot's news feed by ~30 min on earnings, but the move is
   over by the next open, or within a minute in session. `early_news.py` alerts and logs only; `bot.py` must never read it.
 

@@ -17,6 +17,10 @@ NY = ZoneInfo("America/New_York")
 START = date(2026, 11, 19)        # the bot's first trade: its weak first weeks count too
 JUDGE_ON = date(2027, 12, 1)      # after one full yearly cycle
 MAX_EXTRA_DROP = 5.0              # worst drop may be at most this many points deeper than SPY's
+# Tracked but never traded: top 15 of the whole S&P 500 by the bot's own ranking on Nov 30, 2026. It failed the pass
+# rules of research/upgrades_2026-12, so it is watched on new data only. Chosen on Dec 27, before the next session.
+SHADOW_FROM = date(2026, 12, 24)
+SHADOW = ["MRNA", "CRL", "REGN", "OKTA", "RVTY", "BDX", "ALLE", "MCK", "BAX", "LH", "CAH", "MPC", "MTD", "TECH", "SWK"]
 NAMES = {"bot": "The bot", "SPY": "S&P 500 fund (SPY)", "equal": "Equal split of its stock list", "SPMO": "Momentum fund (SPMO)"}
 
 
@@ -71,7 +75,7 @@ def build() -> dict:
         raise RuntimeError("500+ orders: page through them before trusting this")
     fills = [o for o in orders if (o.client_order_id or "").startswith(("bot-", "news-", "rebound-", "park-"))
              and o.filled_at and float(o.filled_qty or 0) > 0 and "/" not in o.symbol]
-    syms = sorted({*uni, *(o.symbol for o in fills), "SPY", "SPMO"})
+    syms = sorted({*uni, *(o.symbol for o in fills), "SPY", "SPMO", *SHADOW})
     now = datetime.now(timezone.utc)
 
     def bars(symbols, frame, start, end):
@@ -112,7 +116,16 @@ def build() -> dict:
     held = {}
     for _, s, q, _ in flows["bot"]:
         held[s] = held.get(s, 0) + q
-    return {"day": closes.index[-1], "capital": capital, "results": res, "held": held,
+    recent = [d for d in closes.index if d >= SHADOW_FROM]
+    first, sub = recent[0], [x.loc[recent] for x in (closes, divs, splits)]
+
+    def since(names):
+        flows = [(first, s, 1 / len(names) / closes.at[first, s], 1 / len(names)) for s in names]
+        return float(replay(flows, *sub).profit.iloc[-1] * 100)
+    b0 = res["bot"].loc[first]
+    shadow = {"The bot": float((res["bot"].profit.iloc[-1] - b0.profit) / b0.value * 100),
+              "Wide list (not traded)": since(SHADOW), "SPY": since(["SPY"])}
+    return {"shadow": shadow, "day": closes.index[-1], "capital": capital, "results": res, "held": held,
             "profit": {k: float(r.profit.iloc[-1]) for k, r in res.items()},
             "drop": {k: worst_drop(r, capital) for k, r in res.items()}}
 
@@ -131,6 +144,10 @@ def markdown(s: dict) -> str:
     lines += ["\nThe ✅ and ❌ marks move daily and only count from the judging date. All four are needed. A pass means the bot hasn't "
               "been ruled out, not that it is proven: one good year can be luck. The momentum fund is shown for comparison only.",
               "\nThe bot's dividends are estimated, because the paper account doesn't pay them."]
+    if s.get("shadow"):
+        lines += [f"\n## Experiment: a wider stock list\n\nReturn since the {SHADOW_FROM:%B %-d, %Y} close. The wide list is the bot's own rule applied "
+                  "to the whole S&P 500. It is tracked, never traded, and judged on the same date.\n", "| | Return |", "|---|---|"]
+        lines += [f"| {k} | {v:+.2f}% |" for k, v in s["shadow"].items()]
     return "\n".join(lines)
 
 
