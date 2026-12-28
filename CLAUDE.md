@@ -159,6 +159,13 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
 
+## Safety limits added 2026-12-27 (from comparing with other bots)
+- At most 3 bad-news sells a day (`max_news_sells`): 15 at once means faulty scores, or a crash a person should look at.
+- A rebalance pauses if Yahoo's and Alpaca's 6-month returns differ by over 5 points for any stock (`ranking_conflicts`).
+- A bot order the broker rejected, expired or canceled fails the next run once, so GitHub emails; the bot then retries.
+- Library versions are pinned in `requirements.txt`. Yahoo changes can break an old `yfinance`: update it, run the tests, dry-run, then push.
+- Known gap: Alpaca forum replies say paper accounts ignore stock splits. After a split of a held stock, check share counts by hand before a rebalance month.
+
 ## Monitoring
 - `scoreboard.py` (run by `obsidian_sync.py`, daily): the bot vs SPY, an equal split of its list and SPMO, same dollars at the same minutes.
   The pass marks in it were fixed on 2026-12-28 and are judged on 2027-12-01. Never loosen them after seeing results.

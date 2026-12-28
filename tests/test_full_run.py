@@ -54,7 +54,7 @@ class Broker:
         return o
 
 
-def run(broker, now, news=None, company=None, gaps=(), crypto_error=None):
+def run(broker, now, news=None, company=None, gaps=(), crypto_error=None, conflicts=()):
     """Run the bot once. Returns (orders sent this run, exit message or None, printed text)."""
     broker.now, before = now, len(broker.orders)
     company, news = company or {}, news or {}
@@ -80,7 +80,7 @@ def run(broker, now, news=None, company=None, gaps=(), crypto_error=None):
             raise crypto_error
         return pd.DataFrame({s: np.full(60, 100.0) for s in symbols}, index=pd.date_range(end=now.date(), periods=60))
 
-    fakes = dict(datetime=Clock, load_dotenv=lambda *a: None, get_trading_client=lambda: broker, NewsScorer=News,
+    fakes = dict(ranking_conflicts=lambda *a: list(conflicts), datetime=Clock, load_dotenv=lambda *a: None, get_trading_client=lambda: broker, NewsScorer=News,
                  fetch_closes=lambda s, d: closes, company_check=lambda s, *a: (company.get(s, True), "fake"),
                  earnings_check=lambda s, d: (True, "fake"), crypto_daily_closes=coins,
                  latest_prices=lambda st, cr: {s: broker.price(s) for s in [*st, *cr] if broker.price(s)},
@@ -108,6 +108,24 @@ class FullRun(unittest.TestCase):
         self.assertEqual(sent, []); self.assertIn("Rebalancing paused", text)
         sent, _, _ = run(Broker(HELD, 2500.0), DEC, company={UNI[0]: False})          # a real failure still acts
         self.assertEqual(sent, [("sell", UNI[0]), ("buy", UNI[15])])
+
+    def test_disagreeing_price_sources_pause_the_rebalance(self):
+        sent, _, text = run(Broker(HELD, 2500.0), DEC, company={UNI[0]: False}, conflicts=[UNI[3]])
+        self.assertEqual(sent, []); self.assertIn("Rebalancing paused", text)
+
+    def test_at_most_three_news_sells_a_day(self):
+        b, bad = Broker(HELD, 0.0), {s: -5 for s in UNI}
+        sent, code, _ = run(b, FEB, news=bad)
+        self.assertEqual(len(sent), 3); self.assertIn("vetoed 12", code)
+        self.assertEqual(run(b, FEB + timedelta(minutes=30), news=bad)[0], [])
+        self.assertEqual(len(run(b, FEB + timedelta(days=1), news=bad)[0]), 3)
+
+    def test_a_rejected_order_is_reported_once_and_retried(self):
+        b = Broker({s: q for s, q in HELD.items() if s != UNI[14]}, 9000.0); b.fill = False
+        run(b, DEC); b.orders[0].status = "rejected"; b.fill = True
+        sent, code, _ = run(b, DEC + timedelta(minutes=30))
+        self.assertEqual(sent, [("buy", UNI[14])]); self.assertIn("rejected by the broker", code)
+        self.assertIsNone(run(b, DEC + timedelta(minutes=60))[1])
 
     def test_news_sell_survives_a_crash_or_a_missing_price(self):
         for price in (60.0, None):
@@ -145,6 +163,15 @@ class FullRun(unittest.TestCase):
     def test_nothing_is_sent_if_the_market_closes_mid_run(self):
         b = Broker({s: q for s, q in HELD.items() if s != UNI[14]}, 9000.0); b.open = [True, False]
         self.assertEqual(run(b, DEC)[0], [])
+
+
+class PriceCheck(unittest.TestCase):
+    def test_an_unadjusted_split_is_caught(self):
+        idx = pd.bdate_range(end="2026-12-28", periods=200)
+        closes = pd.DataFrame({"A": 100.0, "B": 100.0, "C": 100.0}, index=idx)
+        rank = pd.Series({"A": -75.0, "B": 1.0, "C": 2.0})
+        with mock.patch.object(bot, "alpaca_momentum", return_value={"A": 0.0, "B": 1.4}):
+            self.assertEqual(bot.ranking_conflicts(closes, rank, 126, datetime(2026, 12, 1).date()), ["A", "C"])
 
 
 class IdleCash(unittest.TestCase):

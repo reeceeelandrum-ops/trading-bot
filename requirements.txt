@@ -1,4 +1,5 @@
-yfinance>=1.8
-pandas>=3,<4
-alpaca-py>=0.45,<1
-python-dotenv>=1,<2
+# Exact versions, so a new release never reaches a live run untested (2026-12-27). To update: change, run the tests, dry-run.
+yfinance==1.9.0
+pandas==3.1.2
+alpaca-py==0.45.0
+python-dotenv==1.2.5

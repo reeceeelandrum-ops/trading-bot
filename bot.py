@@ -138,6 +138,31 @@ def ranking_gaps(closes: pd.DataFrame, lookback: int, as_of: date) -> list[str]:
     return [s for s in closes.columns if pd.isna(hist[s].iloc[-1]) or pd.isna(hist[s].iloc[-1 - lookback])]
 
 
+def alpaca_momentum(symbols: list[str], start: date, end: date) -> dict[str, float]:
+    """Return % between two past closes, from Alpaca (split- and dividend-adjusted)."""
+    from alpaca.data.enums import Adjustment
+    from alpaca.data.historical.stock import StockHistoricalDataClient
+    from alpaca.data.requests import StockBarsRequest
+    from alpaca.data.timeframe import TimeFrame
+
+    data = StockHistoricalDataClient(os.environ["ALPACA_API_KEY"], os.environ["ALPACA_SECRET_KEY"])
+
+    def closes_on(day):
+        t = datetime(day.year, day.month, day.day, tzinfo=NY)
+        return data.get_stock_bars(StockBarsRequest(symbol_or_symbols=symbols, timeframe=TimeFrame.Day, start=t,
+                                                    end=t + timedelta(hours=23), adjustment=Adjustment.ALL)).df.close.droplevel(1)
+    return ((closes_on(end) / closes_on(start) - 1) * 100).to_dict()
+
+
+def ranking_conflicts(closes: pd.DataFrame, rank: pd.Series, lookback: int, as_of: date, tolerance: float = 5.0) -> list[str]:
+    """Symbols whose Yahoo momentum differs from Alpaca's by more than `tolerance` points, or can't be compared.
+    A single wrong price (e.g. an unadjusted split) would otherwise swap a whole position."""
+    idx = closes.index.tz_localize(None) if closes.index.tz is not None else closes.index
+    hist = closes[idx < pd.Timestamp(as_of.replace(day=1))]
+    other = retry(alpaca_momentum, list(rank.index), hist.index[-1 - lookback].date(), hist.index[-1].date())
+    return [s for s in rank.index if not abs(rank[s] - other.get(s, float("nan"))) <= tolerance]
+
+
 def crypto_daily_closes(symbols: list[str], days: int) -> pd.DataFrame:
     """Completed daily (UTC) closes for crypto pairs, one column per symbol."""
     from alpaca.data.historical.crypto import CryptoHistoricalDataClient
@@ -348,11 +373,12 @@ def plan_parking(shares: float, idle: float, held: dict[str, float], price: floa
     return [("buy", fund, qty, "park: idle money from a bad-news sale, until the next rebalance")] if qty else []
 
 
-RISK_DEFAULTS = {"max_order_pct": 20, "max_stock_orders": 40, "max_price_gap_pct": 25}
+RISK_DEFAULTS = {"max_order_pct": 20, "max_stock_orders": 40, "max_price_gap_pct": 25, "max_news_sells": 3}
 
 
 def risk_check(trades: list[tuple], held: dict[str, float], prices: dict[str, float], ref_close: dict[str, float],
-               cash: float, equity: float, cfg: dict, rebalance_window: bool) -> tuple[list[tuple], list[tuple]]:
+               cash: float, equity: float, cfg: dict, rebalance_window: bool,
+               news_sells_today: int = 0) -> tuple[list[tuple], list[tuple]]:
     """A second, separate look at the plan before any order goes out, with power to veto.
 
     It re-checks the plan against hard limits instead of trusting the planner, so a bug or bad
@@ -381,8 +407,10 @@ def risk_check(trades: list[tuple], held: dict[str, float], prices: dict[str, fl
             reason = "zero or negative amount"
         elif side == "sell" and amt > held.get(s, 0.0) + 1e-9:
             reason = f"sell of {amt:g} is more than the {held.get(s, 0.0):g} held (would go short)"
+        elif not is_c and side == "sell" and why.startswith("bad news") and news_sells_today >= r["max_news_sells"]:
+            reason = f"already {news_sells_today} bad-news sells today (limit {r['max_news_sells']}): faulty scores, or a crash to look at by hand"
         elif not is_c and side == "sell" and why.startswith("bad news"):
-            pass  # an emergency exit of shares we hold: a crash or a missing price must not block it
+            news_sells_today += 1  # an emergency exit of shares we hold: a crash or a missing price must not block it
         elif not price:
             reason = "no current price to value the order"
         elif value > equity * r["max_order_pct"] / 100:
@@ -472,6 +500,7 @@ def main():
     cryptos = cfg["crypto"]["symbols"]
 
     client, held, cash, market_open, equity = None, {}, float("inf"), True, 100_000.0
+    news_sells_today, recent_fail = 0, now - timedelta(minutes=35)  # one run's worth, so each failure emails about once
     news_sold, done_today, open_symbols, bot_order_open = {}, set(), set(), False
     orders, fund_shares = [], 0.0
     problems = []  # things that went wrong but shouldn't stop the rest of the run
@@ -498,13 +527,17 @@ def main():
         orders = retry(recent_orders, client, now - timedelta(days=400))
         for o in sorted(orders, key=lambda o: o.submitted_at):  # oldest first, so the latest news sale wins
             st = getattr(o.status, "value", o.status)
+            ours = (o.client_order_id or "").startswith(("bot-", "news-", "rebound-", "park-"))
             if st in ("canceled", "rejected", "expired"):
+                if ours and o.submitted_at >= recent_fail:
+                    problems.append(f"{getattr(o.side, 'value', o.side)} {o.symbol} was {st} by the broker")
                 continue
             side = getattr(o.side, "value", o.side)
             if st not in ("filled", "replaced", "done_for_day"):  # still working: don't order on top of it
                 open_symbols.add(norm(o.symbol))
-                bot_order_open |= (o.client_order_id or "").startswith(("bot-", "news-", "rebound-", "park-"))
+                bot_order_open |= ours
             if o.submitted_at >= midnight:
+                news_sells_today += side == "sell" and "/" not in o.symbol and (o.client_order_id or "").startswith("news-")
                 done_today.add((norm(o.symbol), side))
             if (side == "sell" and (o.client_order_id or "").startswith("news-") and o.filled_avg_price
                     and o.filled_at and o.filled_at >= now - timedelta(days=cfg["reentry_days"])):
@@ -540,10 +573,15 @@ def main():
                 print(f"  {sym}: left out of targets, {note}")
                 if ok is None:
                     unknown.append(sym)
+        if window:
+            try:
+                unknown += ranking_conflicts(closes, rank, cfg["momentum_lookback_days"], as_of)
+            except Exception as e:
+                unknown.append(f"the Alpaca price check ({type(e).__name__})")
         if window and unknown:
             # One bad Yahoo response must not swap whole positions; a later run will have the data.
             window = False
-            print(f"::warning::Rebalancing paused this run, data missing for {', '.join(unknown)}")
+            print(f"::warning::Rebalancing paused this run, data missing or in conflict for {', '.join(unknown)}")
         print(f"\nMomentum ranking as of {as_of:%B %Y} ({cfg['momentum_lookback_days']} trading days to the end of the month before):")
         for i, (sym, r) in enumerate(rank.items(), 1):
             tag = "TARGET" if sym in targets else ""
@@ -628,7 +666,7 @@ def main():
             print(f"  {t[1]}: buy waits until the bot's earlier orders have filled")
         else:
             ready.append(t)
-    trades, vetoed = risk_check(ready, held, all_prices, ref_close, start_cash, equity, cfg, window)
+    trades, vetoed = risk_check(ready, held, all_prices, ref_close, start_cash, equity, cfg, window, news_sells_today)
     print(f"\nRisk check: {len(trades)} approved, {len(vetoed)} vetoed")
     for (side, sym, amt, _, _), why in vetoed:
         print(f"  VETO {side} {amt:g} {sym}: {why}")
@@ -655,6 +693,8 @@ def main():
         except Exception as e:  # one failed order shouldn't stop the rest
             print(f"  FAILED {side} {sym}: {e}")
             problems.append(f"{side} {sym} order failed")
+            if side == "buy":
+                room -= value  # a timed-out order may still be live
     if vetoed:  # a veto means the planner and the risk check disagree
         problems.append(f"risk check vetoed {len(vetoed)} order(s)")
     finish()
