@@ -20,7 +20,7 @@ MAX_EXTRA_DROP = 5.0              # worst drop may be at most this many points d
 # Tracked but never traded: top 15 of the whole S&P 500 by the bot's own ranking on Nov 30, 2026. It failed the pass
 # rules of research/upgrades_2026-12, so it is watched on new data only. Chosen on Dec 27, before the next session.
 SHADOW_FROM = date(2026, 12, 24)
-SHADOW = ["MRNA", "CRL", "REGN", "OKTA", "RVTY", "BDX", "ALLE", "MCK", "BAX", "LH", "CAH", "MPC", "MTD", "TECH", "SWK"]
+SHADOW = ["MRNA", "CRL", "REGN", "OKTA", "RVTY", "BDX", "ALLE", "MCK", "BAX", "LH", "CAH", "MPC", "MTD", "SWK", "AMGN"]  # TECH ranked 14th but had stopped trading
 NAMES = {"bot": "The bot", "SPY": "S&P 500 fund (SPY)", "equal": "Equal split of its stock list", "SPMO": "Momentum fund (SPMO)"}
 
 
@@ -84,8 +84,10 @@ def build() -> dict:
     b = bars(syms, TimeFrame.Day, datetime(START.year, START.month, START.day, tzinfo=timezone.utc), now)
     closes = b.close.unstack(0)
     closes.index = closes.index.tz_convert(NY).date
-    if closes.isna().any().any():
-        raise RuntimeError(f"missing closes: {list(closes.columns[closes.isna().any()])}")
+    core = [s for s in syms if s not in SHADOW]
+    if gone := [s for s in core if s not in closes or closes[s].isna().any()]:
+        raise RuntimeError(f"missing closes: {gone}")
+    closes = closes.reindex(columns=syms).ffill()  # an untraded stock that stops trading keeps its last price
     y = yf.download(syms, start=START.isoformat(), actions=True, auto_adjust=False, progress=False, threads=False)
     y.index = [d.date() for d in y.index]
     splits = y["Stock Splits"].reindex(closes.index).fillna(0.0)
@@ -122,9 +124,10 @@ def build() -> dict:
     def since(names):
         flows = [(first, s, 1 / len(names) / closes.at[first, s], 1 / len(names)) for s in names]
         return float(replay(flows, *sub).profit.iloc[-1] * 100)
+    wide = [s for s in SHADOW if pd.notna(closes.at[first, s])]  # one without a price then was never buyable
     b0 = res["bot"].loc[first]
     shadow = {"The bot": float((res["bot"].profit.iloc[-1] - b0.profit) / b0.value * 100),
-              "Wide list (not traded)": since(SHADOW), "SPY": since(["SPY"])}
+              "Wide list (not traded)": since(wide), "SPY": since(["SPY"])}
     return {"shadow": shadow, "day": closes.index[-1], "capital": capital, "results": res, "held": held,
             "profit": {k: float(r.profit.iloc[-1]) for k, r in res.items()},
             "drop": {k: worst_drop(r, capital) for k, r in res.items()}}
