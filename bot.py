@@ -61,6 +61,8 @@ def load_config(today: date | None = None) -> dict:
     # hands_off: the user's own positions. The bot never buys, sells, trims or sizes with them.
     cfg["hands_off"] = sorted({norm(s).upper() for s in cfg.get("hands_off", [])})
     cfg["universe"] = [s.upper() for s in cfg["universe"] if s.upper() not in cfg["hands_off"]]
+    if cfg.get("park_symbol") in cfg["hands_off"]:
+        cfg["park_symbol"] = None  # the user's own holding: the bot must not trade it
     cfg.setdefault("crypto", {"symbols": [], "dollars": 0})
     cfg["crypto"]["symbols"] = [s for s in cfg["crypto"]["symbols"] if norm(s).upper() not in cfg["hands_off"]]
     return cfg
@@ -305,6 +307,47 @@ def plan_crypto(table: pd.DataFrame, held: dict[str, float], prices: dict[str, f
 
 # ---------- independent risk check ----------
 
+def parking_state(orders: list, held: dict[str, float], since: datetime, now: datetime, cfg: dict) -> tuple[float, float]:
+    """(shares of the index fund the bot itself parked, idle dollars still to park).
+
+    Idle dollars come from bad-news sales since the last rebalance whose rebound period has passed
+    without the stock being bought back. Only `park-` orders count as the bot's fund shares, so
+    shares the user bought themselves are never sold."""
+    shares, idle, parked = 0.0, {}, 0.0
+    for o in sorted(orders, key=lambda o: o.submitted_at):
+        qty = float(getattr(o, "filled_qty", None) or 0)
+        if not o.filled_at or not o.filled_avg_price or qty <= 0:
+            continue
+        sym, side, tag = norm(o.symbol), getattr(o.side, "value", o.side), (o.client_order_id or "").split("-")[0]
+        usd = qty * float(o.filled_avg_price)
+        if tag == "park":
+            shares += qty if side == "buy" else -qty
+            if side == "buy" and o.filled_at >= since:
+                parked += usd
+        elif sym in cfg["universe"] and o.filled_at >= since:
+            if tag == "news" and side == "sell":
+                idle[sym] = (o.filled_at, usd)
+            elif side == "buy":
+                idle.pop(sym, None)
+    old = now - timedelta(days=cfg["reentry_days"])
+    due = sum(usd for sym, (t, usd) in idle.items() if t < old and held.get(sym, 0) <= 0)
+    return max(0.0, shares), max(0.0, due - parked)
+
+
+def plan_parking(shares: float, idle: float, held: dict[str, float], price: float | None, cash: float, cfg: dict,
+                 rebalance_window: bool) -> list[tuple]:
+    """Between rebalances put idle news-sale money in the index fund; in a rebalance month take it out."""
+    fund = cfg.get("park_symbol")
+    if not fund or not price:
+        return []
+    if rebalance_window:
+        qty = min(shares, held.get(fund, 0.0))
+        return [("sell", fund, qty, "park: back to cash for the rebalance")] if qty > 0 else []
+    reserve = cfg["crypto"]["dollars"] * sum(held.get(norm(s), 0) <= 0 for s in cfg["crypto"]["symbols"])
+    qty = int(max(0.0, min(idle, cash - cfg["min_cash"] - reserve)) // price)
+    return [("buy", fund, qty, "park: idle money from a bad-news sale, until the next rebalance")] if qty else []
+
+
 RISK_DEFAULTS = {"max_order_pct": 20, "max_stock_orders": 40, "max_price_gap_pct": 25}
 
 
@@ -331,7 +374,8 @@ def risk_check(trades: list[tuple], held: dict[str, float], prices: dict[str, fl
         price = prices.get(sym) or prices.get(s)
         value = amt if (is_c and side == "buy") else amt * (price or 0.0)
         reason = None
-        if s not in (coins_ok if is_c else stocks_ok):
+        parking = not is_c and s == cfg.get("park_symbol") and why.startswith("park")
+        if not parking and s not in (coins_ok if is_c else stocks_ok):
             reason = "not on the bot's own lists (or on hands_off)"
         elif amt <= 0:
             reason = "zero or negative amount"
@@ -344,7 +388,7 @@ def risk_check(trades: list[tuple], held: dict[str, float], prices: dict[str, fl
         elif value > equity * r["max_order_pct"] / 100:
             reason = f"${value:,.0f} is over {r['max_order_pct']}% of the ${equity:,.0f} the bot manages"
         elif (not is_c and not rebalance_window
-              and not (why.startswith("bad news") or why.startswith("rebound"))):
+              and not (why.startswith("bad news") or why.startswith("rebound") or parking)):
             reason = "outside a rebalance window only news sells and rebound buy-backs are allowed"
         elif not is_c and ref_close.get(s) and abs(price / ref_close[s] - 1) * 100 > r["max_price_gap_pct"]:
             reason = f"price {price:,.2f} is {price/ref_close[s]*100-100:+.0f}% from the last close {ref_close[s]:,.2f}: bad data?"
@@ -429,6 +473,7 @@ def main():
 
     client, held, cash, market_open, equity = None, {}, float("inf"), True, 100_000.0
     news_sold, done_today, open_symbols, bot_order_open = {}, set(), set(), False
+    orders, fund_shares = [], 0.0
     problems = []  # things that went wrong but shouldn't stop the rest of the run
     if not args.dry_run:
         client = get_trading_client()
@@ -449,7 +494,8 @@ def main():
             managed = set(cfg["universe"]) | {norm(s) for s in cfg["crypto"]["symbols"]}
             equity -= sum(float(p.market_value) for p in positions if norm(p.symbol) not in managed)
         midnight = now.astimezone(NY).replace(hour=0, minute=0, second=0, microsecond=0)
-        orders = retry(recent_orders, client, now - timedelta(days=cfg["reentry_days"] + 3))
+        # Newest 500 orders from the last 13 months: enough to cover a whole yearly cycle.
+        orders = retry(recent_orders, client, now - timedelta(days=400))
         for o in sorted(orders, key=lambda o: o.submitted_at):  # oldest first, so the latest news sale wins
             st = getattr(o.status, "value", o.status)
             if st in ("canceled", "rejected", "expired"):
@@ -457,7 +503,7 @@ def main():
             side = getattr(o.side, "value", o.side)
             if st not in ("filled", "replaced", "done_for_day"):  # still working: don't order on top of it
                 open_symbols.add(norm(o.symbol))
-                bot_order_open |= (o.client_order_id or "").startswith(("bot-", "news-", "rebound-"))
+                bot_order_open |= (o.client_order_id or "").startswith(("bot-", "news-", "rebound-", "park-"))
             if o.submitted_at >= midnight:
                 done_today.add((norm(o.symbol), side))
             if (side == "sell" and (o.client_order_id or "").startswith("news-") and o.filled_avg_price
@@ -472,6 +518,7 @@ def main():
     if market_open:
         today = now.astimezone(NY).date()
         as_of, window = rebalance_schedule(cfg, today)
+        in_month = window
         # enough history to rank as of the last rebalance month (up to a year back)
         closes = fetch_closes(cfg["universe"], cfg["momentum_lookback_days"] + 40 + 21 * int(cfg["rebalance_months"]))
         rank = momentum_ranking(closes, cfg["momentum_lookback_days"], as_of)
@@ -501,6 +548,14 @@ def main():
         for i, (sym, r) in enumerate(rank.items(), 1):
             tag = "TARGET" if sym in targets else ""
             print(f"  {i:2d}. {sym:6s} {r:+7.2f}%  {tag}{'  held' if held.get(sym, 0) > 0 else ''}")
+        fund = cfg.get("park_symbol")
+        since = datetime(as_of.year, as_of.month, as_of.day, tzinfo=NY)
+        fund_shares, idle = parking_state(orders, held, since, now, cfg) if fund else (0.0, 0.0)
+        fund_price = latest_prices([fund], []).get(fund) if fund_shares or idle else None
+        if fund_price:
+            all_prices[fund] = fund_price
+            if cfg["size_excludes_hands_off"]:
+                equity += fund_shares * fund_price  # the bot's own money, though not on its stock list
         need = [s for s in set(targets) | {s for s in [*held, *news_sold] if s in cfg['universe']}]
         prices = latest_prices(need, [])
         all_prices.update(prices)
@@ -511,6 +566,11 @@ def main():
             return ok, e_note if not ok else f"{company_notes.get(sym, '')}, {e_note}"
 
         print("\nStock checks:")
+        # `window` is off when data is missing, but parked money only moves on the calendar's say-so.
+        parking = plan_parking(fund_shares, idle, held, fund_price, cash, cfg, window) if window or not in_month else []
+        for side, sym, amt, why in parking:
+            trades.append((side, sym, amt, why, False))
+            cash += (amt if side == "sell" else -amt) * fund_price
         for side, sym, amt, why in plan_stocks(targets, set(cfg["universe"]), held, prices, cash, cfg,
                                                buy_check, lambda s: news.score(s)[0], news_sold, equity,
                                                rebalance_window=window):
@@ -587,7 +647,7 @@ def main():
             problems.append(f"{sym} buy skipped, a sale that was to fund it failed")
             print(f"  {problems[-1]}")
             continue
-        tag = "news" if why.startswith("bad news") else "rebound" if why.startswith("rebound") else "bot"
+        tag = "news" if why.startswith("bad news") else "rebound" if why.startswith("rebound") else "park" if why.startswith("park") else "bot"
         try:
             o = place_order(client, sym, side, amt, tag, crypto=is_c)
             print(f"  Submitted {side} {sym}: status={getattr(o.status, 'value', o.status)}")

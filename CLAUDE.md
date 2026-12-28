@@ -21,6 +21,9 @@ personal paths.
   and rebound buy-back still run any time. Sizing uses only what the bot manages (excludes hands_off and any
   other position the user bought). Chosen by the user from `backtest_longterm.py` (2026-11-20).
 - **Crypto:** `crypto.symbols` on a daily SMA `short_window`/`long_window` trend with `buffer_pct`.
+- **Idle cash (since 2026-12-27):** between rebalances, money from a bad-news sale that hasn't been bought back within `reentry_days` goes into
+  `park_symbol` (SPY), and is sold back to cash in the next rebalance month (`parking_state`, `plan_parking`; orders tagged `park-`). It never
+  touches SPY shares the user bought. Tested on 2016–2025: SPY beat cash by 9.3% on average (9 of 10 years), the next-ranked stock by only 4.9% (7 of 10).
 - **Every run:** very-bad-news sell (`news_sell_score`, a rare safety valve with no proven edge), rebound buy-back (`reentry_*`), cash never below
   `min_cash` (0 since 2026-12-05 at the user's request: buys may use all cash, never margin; the backtests
   were always fully invested, so live now matches them), never touch positions outside the bot's lists or on the `hands_off` list (the user's
@@ -151,6 +154,12 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
   around 13:07 ET, with SPY near 721–722, so I overstated the bot's lag: about $1,260, not $2,090. Benchmark each buy from the minute it filled.
 - **Judge results against the market, not zero.** A red day when SPY is −2% is not a strategy failure;
   compare to SPY over months, not days.
+
+## Monitoring
+- `scoreboard.py` (run by `obsidian_sync.py`, daily): the bot vs SPY, an equal split of its list and SPMO, same dollars at the same minutes.
+  The pass marks in it were fixed on 2026-12-28 and are judged on 2027-12-01. Never loosen them after seeing results.
+- `watchdog.py` (Mac, weekdays 7:35, 9:35, 11:35 PT): alerts and runs `kick.sh` if the bot hasn't run. Useless while the Mac sleeps.
+- `early_news.py` (Mac, every 10 minutes): SEC filing alerts. Logs in `~/.trading-bot/`.
 
 ## Safety
 - GitHub disables scheduled workflows on a public repo after 60 days with no commits. In long-term mode

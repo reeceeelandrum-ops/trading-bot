@@ -314,11 +314,20 @@ views:
 {', '.join(f"[[Crypto/{c['symbol'].replace('/', '-')}|{c['symbol']}]] {c['status'].lower()} ({pct(c['gap_pct'])})" for c in crypto) or 'Not trading crypto.'}
 
 ## Notes
-[[Trade log]] · [[Strategy]] · [Bot code]({REPO_URL}) · [Bot runs]({REPO_URL}/actions)
+[[Real-money scoreboard]] · [[Trade log]] · [[Strategy]] · [Bot code]({REPO_URL}) · [Bot runs]({REPO_URL}/actions)
 
 ## Second brain (trading wiki)
 [[START-HERE|Start here]] · [[index|Wiki index]] · [[money-management]] · [[position-sizing-formulas-and-drawdown-math]] · [[golden-cross-death-cross]] · [[relative-strength-analysis]] · [[Trading Journal]]
 """)
+
+    try:  # the scoreboard needs live prices; a problem there must not lose the other notes
+        import scoreboard
+        board = scoreboard.build()
+        write_note(VAULT / "Real-money scoreboard.md", {"tags": ["trading-bot"], "updated": str(board["day"])},
+                   scoreboard.markdown(board))
+        print("Updated the real-money scoreboard")
+    except (Exception, SystemExit) as e:
+        print(f"SCOREBOARD NOT UPDATED: {type(e).__name__}: {e}")
 
     print(f"Wrote notes to {VAULT}: Home base, Daily/{today}, {len(watch)} stock notes, Trade log, Strategy")
 

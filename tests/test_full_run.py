@@ -45,7 +45,7 @@ class Broker:
         p, now = self.price(symbol), self.now
         o = NS(symbol=symbol, side=side, client_order_id=f"{tag}-{symbol}-1", submitted_at=now,
                filled_at=now if self.fill else None, filled_avg_price=p if self.fill else None,
-               status="filled" if self.fill else "accepted")
+               filled_qty=amount if self.fill else 0, status="filled" if self.fill else "accepted")
         self.orders.append(o)
         if self.fill:
             sign = 1 if side == "buy" else -1
@@ -145,6 +145,44 @@ class FullRun(unittest.TestCase):
     def test_nothing_is_sent_if_the_market_closes_mid_run(self):
         b = Broker({s: q for s, q in HELD.items() if s != UNI[14]}, 9000.0); b.open = [True, False]
         self.assertEqual(run(b, DEC)[0], [])
+
+
+class IdleCash(unittest.TestCase):
+    """Money from a bad-news sale goes into SPY after the rebound period, and comes back in December."""
+
+    def sold(self, extra=None):
+        b = Broker({**HELD, **(extra or {})}, 2000.0)  # 2,000 is the crypto budget: parking must leave it
+        self.assertEqual(run(b, FEB, news={UNI[1]: -6})[0], [("sell", UNI[1])])
+        return b
+
+    def test_waits_for_a_rebound_then_parks_once(self):
+        b = self.sold()
+        self.assertEqual(run(b, FEB + timedelta(days=4))[0], [])
+        self.assertEqual(run(b, FEB + timedelta(days=6))[0], [("buy", "SPY")])
+        self.assertEqual(b.pos["SPY"], 56); self.assertEqual(b.cash, 2000.0)
+        for d in (6.1, 7, 30, 200):
+            self.assertEqual(run(b, FEB + timedelta(days=d))[0], [])
+
+    def test_a_bought_back_stock_is_not_parked(self):
+        b = self.sold(); b.px[UNI[1]] = 104.0
+        self.assertEqual(run(b, FEB + timedelta(days=1))[0], [("buy", UNI[1])])
+        self.assertEqual(run(b, FEB + timedelta(days=7))[0], [])
+
+    def test_december_sells_only_the_parked_shares(self):
+        b = self.sold(extra={"SPY": 10})  # the user's own 10 shares
+        run(b, FEB + timedelta(days=6)); self.assertEqual(b.pos["SPY"], 66)
+        sent = run(b, datetime(2027, 12, 1, 16, tzinfo=timezone.utc))[0]
+        self.assertEqual(sent, [("sell", "SPY"), ("buy", UNI[1])])
+        self.assertEqual(b.pos["SPY"], 10); self.assertGreaterEqual(b.cash, 2000.0)
+        self.assertEqual(run(b, datetime(2027, 12, 2, 16, tzinfo=timezone.utc))[0], [])
+
+    def test_the_users_own_fund_shares_are_never_touched(self):
+        b = Broker({**HELD, "SPY": 10}, 2500.0)
+        for now in (DEC, FEB, datetime(2027, 12, 1, 16, tzinfo=timezone.utc)):
+            self.assertNotIn("SPY", [s for _, s in run(b, now)[0]])
+
+    def test_ordinary_cash_is_not_parked(self):
+        self.assertEqual(run(Broker(HELD, 9000.0), FEB)[0], [])
 
 
 class CompanyData(unittest.TestCase):
