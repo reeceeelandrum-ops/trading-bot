@@ -166,6 +166,20 @@ class EarlyNews(unittest.TestCase):
         got = parse("AAPL", subs, datetime(2026, 12, 21, 22, tzinfo=timezone.utc))
         self.assertEqual([(f["id"], f["kind"]) for f in got], [("0-26-4", "earnings")])
 
+    def test_alerts_once_for_a_held_stock_after_a_quiet_first_check(self):
+        import tempfile
+        from pathlib import Path
+        import early_news as en
+        f = dict(id="0-26-9", symbol="AAPL", accepted_utc="2026-12-28T21:30:00Z", kind="earnings", url="u")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(en, "STATE", Path(d)), \
+                mock.patch.object(en, "held_symbols", lambda: {"AAPL"}), mock.patch("sys.argv", ["early_news.py"]), \
+                mock.patch.object(en, "fetch", side_effect=[([], []), ([f], []), ([f], [])]), \
+                mock.patch.object(en.subprocess, "run") as alert, contextlib.redirect_stdout(io.StringIO()):
+            en.main(); alert.assert_not_called()
+            en.main(); alert.assert_called_once()
+            en.main(); alert.assert_called_once()
+            self.assertEqual(len((Path(d) / "early_news.csv").read_text().splitlines()), 2)
+
     def test_the_bot_never_reads_it(self):
         self.assertNotIn("early_news", (bot.HERE / "bot.py").read_text())
 

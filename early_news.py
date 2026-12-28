@@ -70,11 +70,15 @@ def fetch(since: datetime) -> tuple[list[dict], list[str]]:
 
 
 def held_symbols() -> set[str]:
-    from bot import get_trading_client, held_positions
+    """Stocks in the account; every watched stock if the broker can't be read, so no alert is lost."""
     try:
-        return set(held_positions(get_trading_client()))
-    except Exception:
-        return set()
+        from dotenv import load_dotenv
+        from bot import get_trading_client
+        load_dotenv(Path(__file__).with_name(".env"))
+        return {p.symbol for p in get_trading_client().get_all_positions()}
+    except (Exception, SystemExit) as e:
+        print(f"could not read holdings ({type(e).__name__}): alerting for every watched stock")
+        return set(CIK)
 
 
 def main():
@@ -92,6 +96,8 @@ def main():
         first_run = not seen_file.exists()
         seen = [] if first_run else json.loads(seen_file.read_text())
         new = [f for f in found if f["id"] not in seen]
+        if len(failed) < 5:  # also written when nothing is new: its date shows the watcher is alive
+            seen_file.write_text(json.dumps((seen + [f["id"] for f in new])[-500:]))
     for f in new:
         t = datetime.fromisoformat(f["accepted_utc"].replace("Z", "+00:00"))
         print(f"{t.astimezone(NY):%a %b %d %H:%M} ET  {f['symbol']:5} {f['kind']:26} {f['url']}")
@@ -104,7 +110,6 @@ def main():
             t = datetime.fromisoformat(f["accepted_utc"].replace("Z", "+00:00"))
             csv.writer(h).writerow([now.strftime("%Y-%m-%dT%H:%M:%SZ"), round((now - t).total_seconds() / 60, 1),
                                     f["symbol"], f["kind"], f["accepted_utc"], f["url"]])
-    seen_file.write_text(json.dumps((seen + [f["id"] for f in new])[-500:]))
     mine = [] if first_run else [f for f in new if f["symbol"] in held_symbols()]
     if mine:
         text = "; ".join(f"{f['symbol']}: {f['kind']}" for f in mine[:4])
