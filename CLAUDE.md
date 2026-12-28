@@ -177,6 +177,8 @@ volatility-managed momentum (12–20% targets); keyword news buy-block (hurt); b
 - `watchdog.py` (Mac, weekdays 7:35, 9:35, 11:35 PT): alerts and runs `kick.sh` if the bot hasn't run. Useless while the Mac sleeps.
 - `early_news.py --cloud` (GitHub, after every bot run): fails the run, so GitHub emails, only if a held company files a bankruptcy, unreliable-accounts or
   cyberattack 8-K. It runs after trading and can't affect it.
+- `office_page.py` + `office_template.html`: the private "corner office" dashboard page, written to `dashboard_data/` (gitignored: it shows balances).
+- `scoreboard.LEADERS` (Berkshire, GVIP, GURU, NANC, GOP, ARKK): copying famous investors, tracked from 2026-12-24 and never traded. Copying was rejected in #11 and #12.
 - `news_brief.py`: ranked overnight filings and headlines for the pre-market routine. Read-only.
 - `early_news.py` (Mac, every 10 minutes): SEC filing alerts. Logs in `~/.trading-bot/`.
 

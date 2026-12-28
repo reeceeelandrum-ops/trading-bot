@@ -326,6 +326,10 @@ views:
         board = scoreboard.build()
         write_note(VAULT / "Real-money scoreboard.md", {"tags": ["trading-bot"], "updated": str(board["day"])},
                    scoreboard.markdown(board))
+        (HERE / "dashboard_data" / "scoreboard.json").write_text(json.dumps({
+            "day": str(board["day"]), "capital": board["capital"], "profit": board["profit"], "drop": board["drop"], "famous": board["famous"],
+            "since": str(scoreboard.SHADOW_FROM), "judge": str(scoreboard.JUDGE_ON), "days": [str(d) for d in board["results"]["bot"].index],
+            "series": {k: [round(float(v), 2) for v in r.profit] for k, r in board["results"].items()}}))
         print("Updated the real-money scoreboard")
     except (Exception, SystemExit) as e:
         print(f"SCOREBOARD NOT UPDATED: {type(e).__name__}: {e}")

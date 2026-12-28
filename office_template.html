@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The corner office</title>
+<meta name="claude:search" content="A private wealth-style dashboard for a paper trading account. It shows the account value, the bot's profit against an index fund, every holding, and how famous investors have done. Styled as a corner office above a city at dusk, in burgundy, ivory and brass. Also: portfolio dashboard, trading bot dashboard, executive office.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,600&family=Figtree:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#2b0d17;--deep:#1d0810;--ink:#f8ecdd;--soft:#d6b9ae;--brass:#e3bd78;--line:#5a2b38;--up:#a9d6a4;--down:#ff9d8a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Bodoni Moda",Didot,Georgia,serif;font-weight:500;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,4vw,42px);max-width:22ch;text-wrap:balance}
+p{margin:0;max-width:62ch}
+.in{max-width:1240px;margin:auto;padding:clamp(36px,5vw,72px) max(5vw,16px)}
+header{position:relative;background:var(--deep);overflow:hidden}
+header>svg{display:block;width:100%;height:clamp(330px,42vw,540px)}
+.plate{position:relative;max-width:1240px;margin:auto;padding:26px max(5vw,16px) 38px;display:flex;flex-wrap:wrap;gap:22px 56px;align-items:end;justify-content:space-between}
+.plate h1{font-size:clamp(19px,2vw,24px);color:var(--soft);margin-bottom:8px}
+.big{font-size:clamp(52px,9vw,116px);color:var(--ink);font-variant-numeric:lining-nums}
+.facts{display:flex;flex-wrap:wrap;gap:16px 40px}.facts div{font-size:15px;color:var(--soft)}
+.facts b{display:block;font:500 28px/1.2 "Bodoni Moda",Didot,serif;color:var(--ink)}
+.note{color:var(--soft);font-size:15px;margin-top:12px}
+.alt{background:var(--deep)}
+.two{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:40px 56px;margin-top:30px;align-items:end}
+#chart{width:100%;height:340px;display:block}
+.tot{display:grid;gap:14px}.tot div{border-top:1px solid var(--line);padding-top:12px;color:var(--soft)}
+.tot b{display:block;font:500 34px/1.1 "Bodoni Moda",Didot,serif;color:var(--ink)}
+.bars{margin-top:30px;display:grid;gap:0 56px;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr))}
+.row{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 5em 5em;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.row i{display:block;height:12px;background:#8f4a58;border-radius:0 6px 6px 0}.row.own i{background:var(--brass)}
+.row span:nth-child(n+3){text-align:right}
+.lead .row{grid-template-columns:minmax(0,17em) minmax(0,1fr) 6.5em 7em}
+.up{color:var(--up)}.down{color:var(--down)}
+footer{color:var(--soft);font-size:15px}
+@media(max-width:760px){.two{grid-template-columns:minmax(0,1fr)}#chart{height:260px}
+.lead .row{grid-template-columns:minmax(0,1fr) 5em 6em}.lead .row .b{display:none}.row{font-size:15px;gap:8px;grid-template-columns:minmax(0,8em) minmax(0,1fr) 4.4em 4.2em}}
+</style></head><body>
+<header>
+<svg viewBox="0 0 1400 540" preserveAspectRatio="xMidYMax slice" role="img" aria-label="A corner office above a city skyline at dusk">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4a1a3c"/><stop offset=".5" stop-color="#b5485a"/><stop offset="1" stop-color="#f7b272"/></linearGradient>
+<linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f3324"/><stop offset="1" stop-color="#3a1512"/></linearGradient>
+<linearGradient id="lea" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7d2a33"/><stop offset="1" stop-color="#3f1019"/></linearGradient>
+<linearGradient id="brass" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffe3a6"/><stop offset="1" stop-color="#9c6b31"/></linearGradient>
+</defs>
+<rect width="1400" height="540" fill="url(#sky)"/>
+<circle cx="980" cy="330" r="62" fill="#ffdf9e"/>
+<path d="M0 214q180-26 380-6t420-20q300-18 600 12v14q-300-26-600-8t-420 18T0 230z" fill="#f08d6c" opacity=".55"/>
+<g id="far" fill="#a4475c"></g><g id="mid" fill="#6d2a47"></g><g id="near" fill="#3b1530"></g><g id="lit" fill="#ffd58a"></g>
+<g fill="#1d0810"><rect width="1400" height="26"/><rect x="0" width="40" height="540"/><rect x="1360" width="40" height="540"/><rect x="452" width="16" height="540"/><rect x="928" width="16" height="540"/></g>
+<g fill="#4a1a26"><path d="M40 26h96q-8 210-54 420H40z"/><path d="M1360 26h-96q8 210 54 420h42z"/></g>
+<g fill="#6b2836"><path d="M62 26h20q-2 220-26 420H46z"/><path d="M1338 26h-20q2 220 26 420h10z"/></g>
+<path d="M612 452V268q0-52 52-52h72q52 0 52 52v184z" fill="url(#lea)"/>
+<path d="M630 440V274q0-40 40-40h60q40 0 40 40v166z" fill="#8e3540"/>
+<g fill="#ffe3a6"><circle cx="672" cy="286" r="4"/><circle cx="728" cy="286" r="4"/><circle cx="700" cy="322" r="4"/><circle cx="672" cy="358" r="4"/><circle cx="728" cy="358" r="4"/></g>
+<path d="M584 452v-70q0-14 14-14h20v84zM816 452v-70q0-14-14-14h-20v84z" fill="#5a1b25"/>
+<path d="M170 446h1060v24H170z" fill="#8f4a30"/><path d="M196 470h1008v70H196z" fill="url(#wood)"/>
+<path d="M170 446h1060v5H170z" fill="#d98d5a"/>
+<g fill="none" stroke="#a45a3a" stroke-width="3"><rect x="226" y="486" width="260" height="70"/><rect x="914" y="486" width="260" height="70"/></g>
+<rect x="334" y="502" width="44" height="7" rx="3" fill="url(#brass)"/><rect x="1022" y="502" width="44" height="7" rx="3" fill="url(#brass)"/>
+<path d="M302 446h76l-8-10h-60zM336 436v-88h8v88z" fill="url(#brass)"/><path d="M284 350q4-38 36-38h40q32 0 36 38z" fill="#2f6b52"/><path d="M284 350q4-38 36-38h14q-24 6-28 38z" fill="#6fae8c"/><path d="M290 350h100l38 96H252z" fill="#ffd58a" opacity=".22"/>
+<path d="M1040 446h70l-14-10h-42zM1071 436v-14h8v14z" fill="url(#brass)"/><circle cx="1075" cy="380" r="42" fill="#2d5a72"/><path d="M1048 352q18-14 30 0t-8 22-10 24-18-8 6-38zM1088 372q16-6 26 4 0 20-16 30-14-14-10-34z" fill="#d9a865"/><path d="M1075 338a42 42 0 0 1 0 84q22-40 0-84z" fill="#12303f" opacity=".45"/><path d="M1050 336a50 50 0 1 0 60 78" fill="none" stroke="url(#brass)" stroke-width="5"/>
+<path d="M530 446l10-12h110l10 12z" fill="#f8ecdd"/><path d="M640 438l52-26 4 6-48 24z" fill="url(#brass)"/>
+<path d="M836 446v-40h44v40z" fill="#f3c98b" opacity=".75"/><path d="M836 406h44v-14h-44z" fill="#fff" opacity=".3"/>
+</svg>
+<div class="plate"><div><h1>Account value</h1><div class="big" id="eq"></div><p class="note">Practice money in an Alpaca paper account</p></div><div class="facts" id="facts"></div></div>
+</header>
+<section><div class="in"><h2 id="t1"></h2>
+<div class="two"><svg id="chart" role="img" aria-label="Bot profit compared with an index fund"></svg><div class="tot" id="tot"></div></div>
+<p class="note" id="n1"></p></div></section>
+<section class="alt"><div class="in"><h2 id="t2"></h2><p class="note">Value today, and gain or loss since purchase. The brass bar is the holding you picked yourself; the bot leaves it alone.</p><div class="bars" id="pos"></div></div></section>
+<section><div class="in"><h2 id="t3"></h2><p class="note">Yearly return over the last five years, and the deepest fall along the way. These are funds or companies anyone can buy that hold or copy what the big names own. The bot tracks them and does not trade them.</p><div class="bars lead" id="lead" style="grid-template-columns:minmax(0,1fr)"></div><p class="note" id="n3"></p></div></section>
+<footer class="alt"><div class="in" style="padding-block:30px" id="foot"></div></footer>
+<script>{
+const D=/*DATA*/null,$=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const usd=(v,s)=>(v<0?'−':s&&v>0?'+':'')+'$'+Math.abs(Math.round(v)).toLocaleString('en-US'),pct=(v,d=1)=>(v<0?'−':v>0?'+':'')+Math.abs(v).toFixed(d)+'%',cl=v=>v<0?'down':v>0?'up':'';
+let q=7;const rnd=()=>(q=q*16807%2147483647)/2147483647;
+let lit='';for(const[id,base,h,w]of[['far',350,120,46],['mid',410,190,62],['near',470,210,78]]){let o='';for(let x=20;x<1380;x+=w*(.8+rnd()*.5)){const t=base-40-rnd()*h,b=w*(.7+rnd()*.3);o+=`<path d="M${x|0} 540V${t|0}h${b|0}V540z"/>`+(rnd()>.7?`<path d="M${x+b/2-2|0} ${t+2|0}v-34h4v34z"/>`:'');if(id=='near')for(let y=t+14;y<440;y+=18)for(let k=x+9;k<x+b-9;k+=14)if(rnd()>.55)lit+=`<rect x="${k|0}" y="${y|0}" width="6" height="9"/>`}$(id).innerHTML=o}$('lit').innerHTML=lit;
+const a=D.account,b=D.board;$('eq').textContent=usd(a.equity);
+$('facts').innerHTML=[['Since November 18',usd(a.total_pl,1)+' ('+pct(a.total_pl_pct)+')'],...(D.last?[[new Date(D.last.date+'T12:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}),usd(D.last.pl,1)]]:[]),['In stocks',usd(a.invested)],['Cash',usd(a.cash)]].map(([k,v])=>`<div><b>${v}</b>${k}</div>`).join('');
+const gap=b.profit.bot-b.profit.SPY;$('t1').textContent=`The bot is ${usd(Math.abs(gap))} ${gap<0?'behind':'ahead of'} the index fund`;
+$('tot').innerHTML=[['The bot','bot'],['S&P 500 fund','SPY'],['Equal split of the bot’s list','equal'],['Momentum fund','SPMO']].map(([n,k])=>`<div><b>${usd(b.profit[k],1)}</b>${n}</div>`).join('');
+const day=s=>new Date(s+'T12:00').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+$('n1').textContent=`Profit from the same dollars invested at the same minutes, dividends included, through ${day(b.days.at(-1))}. Your own picks are left out. The bot is judged on ${day(b.judge)}; until then this can change either way.`;
+const draw=()=>{const s=$('chart'),W=s.clientWidth,H=s.clientHeight,B=b.series.bot,S=b.series.SPY,all=[...B,...S,0],lo=Math.min(...all),hi=Math.max(...all),X=i=>4+i*(W-112)/(B.length-1),Y=v=>H-34-(v-lo)/(hi-lo)*(H-58),P=v=>v.map((y,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(y).toFixed(1)).join('');
+let yb=Y(B.at(-1)),ys=Y(S.at(-1));if(Math.abs(yb-ys)<20){const m=(yb+ys)/2,d=yb>ys?11:-11;yb=m+d;ys=m-d}
+s.innerHTML=`<path d="M0 ${Y(0)}H${W-104}" stroke="#8a5260" stroke-dasharray="3 5"/>${Math.min(Math.abs(Y(0)-yb),Math.abs(Y(0)-ys))>18?`<text x="${W-100}" y="${Y(0)+5}" fill="#d6b9ae" font-size="14">Break even</text>`:''}<path d="${P(S)}" fill="none" stroke="#d6b9ae" stroke-width="2.5"/><path d="${P(B)}" fill="none" stroke="#e3bd78" stroke-width="4" stroke-linejoin="round"/><text x="${W-100}" y="${yb+5}" fill="#e3bd78" font-size="15" font-weight="600">The bot</text><text x="${W-100}" y="${ys+5}" fill="#d6b9ae" font-size="15">Index fund</text><text x="4" y="${H-6}" fill="#d6b9ae" font-size="14">${day(b.days[0]).replace(/,.*/,'')}</text><text x="${W-108}" y="${H-6}" text-anchor="end" fill="#d6b9ae" font-size="14">${day(b.days.at(-1)).replace(/,.*/,'')}</text>`};
+const ro=new ResizeObserver(draw);ro.observe($('chart'));
+const top=D.pos[0]?.v||1,won=D.pos.filter(p=>p.pl>0).length;$('t2').textContent=`${won} of ${D.pos.length} holdings are in profit`;
+$('pos').innerHTML=D.pos.map(p=>`<div class="row ${p.bot?'':'own'}"><span>${esc(p.n)}</span><i style="width:${p.v/top*100}%"></i><span>${usd(p.v)}</span><span class="${cl(p.pl)}">${pct(p.pc)}</span></div>`).join('');
+const L=D.leaders,spy=L.find(l=>l.spy),beat=L.filter(l=>!l.spy&&l.rate!=null&&l.rate>spy.rate).length,old=L.filter(l=>!l.spy&&l.rate!=null).length,mx=Math.max(...L.map(l=>l.rate||0));
+$('t3').textContent=`${beat} of ${old} famous names beat the index fund`;
+$('lead').innerHTML=L.map(l=>`<div class="row ${l.spy?'own':''}"><span>${esc(l.name)}</span><span class="b" style="text-align:left"><i style="width:${Math.max(0,l.rate||0)/mx*100}%"></i></span><span class="${cl(l.rate)}">${l.rate==null?'Too new':pct(l.rate)}</span><span>${l.drop==null?'':'fell '+Math.abs(l.drop)+'%'}</span></div>`).join('');
+$('n3').textContent='Picking today’s famous names after the fact makes them look better than they would have to someone choosing five years ago.';
+$('foot').textContent=`Updated ${D.asof}. ${D.runs[1]} of the last ${D.runs[0]} bot runs succeeded. Refreshes each day while your Mac is on.`;
+}</script></body></html>

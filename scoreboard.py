@@ -21,6 +21,9 @@ MAX_EXTRA_DROP = 5.0              # worst drop may be at most this many points d
 # rules of research/upgrades_2026-12, so it is watched on new data only. Chosen on Dec 27, before the next session.
 SHADOW_FROM = date(2026, 12, 24)
 SHADOW = ["MRNA", "CRL", "REGN", "OKTA", "RVTY", "BDX", "ALLE", "MCK", "BAX", "LH", "CAH", "MPC", "MTD", "SWK", "AMGN"]  # TECH ranked 14th but had stopped trading
+# "Copy the famous investors", tracked but never traded (test #11 and #12 rejected copying). List fixed on Dec 27, 2026.
+LEADERS = {"BRK-B": "Berkshire Hathaway (Buffett's company)", "GVIP": "Hedge funds' favorite stocks (GVIP)", "GURU": "Top hedge fund picks (GURU)",
+           "NANC": "Democrats in Congress (NANC)", "GOP": "Republicans in Congress (GOP)", "ARKK": "Cathie Wood (ARKK)"}
 NAMES = {"bot": "The bot", "SPY": "S&P 500 fund (SPY)", "equal": "Equal split of its stock list", "SPMO": "Momentum fund (SPMO)"}
 
 
@@ -75,7 +78,7 @@ def build() -> dict:
         raise RuntimeError("500+ orders: page through them before trusting this")
     fills = [o for o in orders if (o.client_order_id or "").startswith(("bot-", "news-", "rebound-", "park-"))
              and o.filled_at and float(o.filled_qty or 0) > 0 and "/" not in o.symbol]
-    syms = sorted({*uni, *(o.symbol for o in fills), "SPY", "SPMO", *SHADOW})
+    syms = sorted({*uni, *(o.symbol for o in fills), "SPY", "SPMO", *SHADOW, *(k.replace("-", ".") for k in LEADERS)})
     now = datetime.now(timezone.utc)
 
     def bars(symbols, frame, start, end):
@@ -84,12 +87,14 @@ def build() -> dict:
     b = bars(syms, TimeFrame.Day, datetime(START.year, START.month, START.day, tzinfo=timezone.utc), now)
     closes = b.close.unstack(0)
     closes.index = closes.index.tz_convert(NY).date
-    core = [s for s in syms if s not in SHADOW]
+    leaders = {k.replace("-", "."): v for k, v in LEADERS.items()}  # Alpaca writes BRK.B, Yahoo BRK-B
+    core = [s for s in syms if s not in SHADOW and s not in leaders]
     if gone := [s for s in core if s not in closes or closes[s].isna().any()]:
         raise RuntimeError(f"missing closes: {gone}")
     closes = closes.reindex(columns=syms).ffill()  # an untraded stock that stops trading keeps its last price
-    y = yf.download(syms, start=START.isoformat(), actions=True, auto_adjust=False, progress=False, threads=False)
+    y = yf.download([s.replace(".", "-") for s in syms], start=START.isoformat(), actions=True, auto_adjust=False, progress=False, threads=False)
     y.index = [d.date() for d in y.index]
+    y = y.rename(columns=lambda c: c.replace("-", ".") if c in LEADERS else c, level=1)
     splits = y["Stock Splits"].reindex(closes.index).fillna(0.0)
     later = splits.where(splits > 0, 1.0)[::-1].cumprod()[::-1].shift(-1).fillna(1.0)  # Yahoo restates dividends for later splits
     divs = y["Dividends"].reindex(closes.index).fillna(0.0) * later
@@ -128,7 +133,9 @@ def build() -> dict:
     b0 = res["bot"].loc[first]
     shadow = {"The bot": float((res["bot"].profit.iloc[-1] - b0.profit) / b0.value * 100),
               "Wide list (not traded)": since(wide), "SPY": since(["SPY"])}
-    return {"shadow": shadow, "day": closes.index[-1], "capital": capital, "results": res, "held": held,
+    famous = {name: since([s]) for s, name in leaders.items() if pd.notna(closes.at[first, s])}
+    famous |= {"The bot": shadow["The bot"], "S&P 500 fund (SPY)": shadow["SPY"]}
+    return {"shadow": shadow, "famous": famous, "day": closes.index[-1], "capital": capital, "results": res, "held": held,
             "profit": {k: float(r.profit.iloc[-1]) for k, r in res.items()},
             "drop": {k: worst_drop(r, capital) for k, r in res.items()}}
 
@@ -151,6 +158,10 @@ def markdown(s: dict) -> str:
         lines += [f"\n## Experiment: a wider stock list\n\nReturn since the {SHADOW_FROM:%B %-d, %Y} close. The wide list is the bot's own rule applied "
                   "to the whole S&P 500. It is tracked, never traded, and judged on the same date.\n", "| | Return |", "|---|---|"]
         lines += [f"| {k} | {v:+.2f}% |" for k, v in s["shadow"].items()]
+    if s.get("famous"):
+        lines += [f"\n## Experiment: copying famous investors\n\nReturn since the {SHADOW_FROM:%B %-d, %Y} close, dividends included. Funds anyone can buy that hold or copy "
+                  "what they own. Tracked, never traded.\n", "| | Return |", "|---|---|"]
+        lines += [f"| {k} | {v:+.2f}% |" for k, v in sorted(s["famous"].items(), key=lambda x: -x[1])]
     return "\n".join(lines)
 
 

@@ -71,6 +71,21 @@ class EarlyNewsOnGitHub(unittest.TestCase):
         self.assertEqual([n for _, n in got], [2, 1])
 
 
+class OfficePage(unittest.TestCase):
+    def test_template_takes_the_data_once_and_nothing_private_is_in_the_repo(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "office_template.html").read_text()
+        self.assertEqual(page.count("/*DATA*/null"), 1)
+        self.assertIn("paper account", page)  # practice money must always be labelled
+        self.assertIn("dashboard_data/", (root / ".gitignore").read_text())
+
+    def test_famous_investors_are_never_traded(self):
+        from bot import load_config
+        cfg = load_config()
+        self.assertFalse(set(sb.LEADERS) & {*cfg["universe"], cfg["park_symbol"]})
+
+
 class Watchdog(unittest.TestCase):
     OPEN = datetime(2026, 12, 28, 14, 30, tzinfo=timezone.utc)
     CLOSE = datetime(2026, 12, 28, 21, 0, tzinfo=timezone.utc)
