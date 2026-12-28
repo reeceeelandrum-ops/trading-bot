@@ -255,14 +255,15 @@ Back to [[Home base]]
 
 The bot runs on [GitHub Actions]({REPO_URL}/actions) every 15 minutes and trades the paper account by fixed rules:
 
-- **Stocks, monthly momentum:** rank the Dow 30 by their return over the six months to the end of last month. The top ten (see "Most stocks held at once") that are profitable with growing sales are the month's targets.
-- **Buy** targets it doesn't hold, about the same dollar amount each (whole shares; see "Dollars per stock"), waiting out upcoming earnings; top up any target well below that size; **sell** stocks that drop out of the targets.
+- **Stocks, yearly momentum:** each December, rank 29 large US stocks (NVDA is the user's own) by their return over the six months to the end of November. Buy the top 15 that are profitable with growing sales, then hold until next December.
+- **Idle cash:** money from a bad-news sale that isn't bought back within 5 days waits in SPY until the next December.
+- **Buy** targets it doesn't hold, about the same dollar amount each (whole shares; see "Dollars per stock"), waiting out upcoming earnings; top up any target well below that size; **sell** stocks that drop out of the targets. December only.
 - **Crypto, daily trend (24/7):** hold a set dollar amount of Bitcoin and Ethereum while the 20-day average is clearly above the 50-day; sell when clearly below.
 - **News sell (safety valve):** every run, sell a holding whose recent headlines score very badly. Bad-but-not-terrible news no longer blocks buys: a backtest showed those stocks went on to beat the average.
 - **Rebound buy-back:** within 5 days of a news sale, buy back if the price climbs 3% above the sale price.
 - Cash never drops below the floor, and positions you bought yourself are never touched.
 
-Chosen after a backtest (Jan 2019 onward): monthly momentum returned +212% vs +186% for holding SPY and +73% for the old stock trend rules. Past results don't predict future ones.
+Evidence: **unproven**. In backtests the rule made about 15–16% a year against about 14% for SPY since 2016, but the list is today's large companies, which flatters it. It beat 65% (2016+) and 72% (2019+) of random 15-stock picks, which luck could explain. See [[bot-brain]].
 
 ## Current settings
 {table(['Rule', 'Value'], [[s['setting'], s['value']] for s in settings])}
@@ -317,7 +318,7 @@ views:
 [[Real-money scoreboard]] · [[Trade log]] · [[Strategy]] · [Bot code]({REPO_URL}) · [Bot runs]({REPO_URL}/actions)
 
 ## Second brain (trading wiki)
-[[START-HERE|Start here]] · [[index|Wiki index]] · [[money-management]] · [[position-sizing-formulas-and-drawdown-math]] · [[golden-cross-death-cross]] · [[relative-strength-analysis]] · [[Trading Journal]]
+[[bot-brain|Bot brain]] · [[START-HERE|Start here]] · [[index|Wiki index]] · [[money-management]] · [[position-sizing-formulas-and-drawdown-math]] · [[golden-cross-death-cross]] · [[relative-strength-analysis]] · [[Trading Journal]]
 """)
 
     try:  # the scoreboard needs live prices; a problem there must not lose the other notes

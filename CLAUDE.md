@@ -27,7 +27,7 @@ personal paths.
 - **Every run:** very-bad-news sell (`news_sell_score`, a rare safety valve with no proven edge), rebound buy-back (`reentry_*`), cash never below
   `min_cash` (0 since 2026-12-05 at the user's request: buys may use all cash, never margin; the backtests
   were always fully invested, so live now matches them), never touch positions outside the bot's lists or on the `hands_off` list (the user's
-  own holdings, e.g. NVDA and MU; sizing still uses the whole account), at most one buy and one sell per
+  own holdings, e.g. NVDA and MU; sizing leaves them out since 2026-12-01), at most one buy and one sell per
   symbol per day.
 
 ## How changes are made (the quant loop)
@@ -43,6 +43,7 @@ personal paths.
    API, not just the bot's log.
 
 ## Already tested — don't re-propose without new evidence
+One-page summary of what is known, believed and unknown: `wiki/bot-brain.md` in the vault. Wiki technique pages are ideas, never evidence.
 SPY golden-cross and 200-day regime filters; 15–25% trailing stops; 12-month and 12-1 momentum
 (no better than 6-month); 5 vs 8 vs 10 vs 15 positions (10, then top-15 yearly from 2026-12-01); monthly vs quarterly vs yearly rebalancing (`backtest_longterm.py`); crypto 50/200 cross;
 post-earnings drift on 658 companies (nothing after costs); S&P 500 top-15 momentum (2026-12-27: better than random, but failed its pass rules);
